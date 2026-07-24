@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { usePoStore } from '~/stores/po'
 import { usePackageStore } from '~/stores/packages'
-import type { CaraMasakId } from '~/types'
+import type { CaraMasakId, CustomerOrder } from '~/types'
 
 const props = defineProps<{ poId: string }>()
 
@@ -177,6 +177,27 @@ async function deleteCustomer(id: string) {
   if (!po.value) return
   if (editingCustomerId.value === id) resetForm()
   await poStore.removeCustomer(props.poId, id)
+}
+
+// ── Invoice ──
+const invoiceCustomer = ref<CustomerOrder | null>(null)
+
+function openInvoice(c: CustomerOrder) {
+  invoiceCustomer.value = c
+}
+function closeInvoice() {
+  invoiceCustomer.value = null
+}
+
+function getPackageById(id: string): { name: string; price?: number } | undefined {
+  const p = pkgStore.getProductById(id)
+  return p ? { name: p.name, price: p.basePrice } : undefined
+}
+function getMenuName(id: string) {
+  return pkgStore.getMenuById(id)?.name
+}
+function getHargaPorsi(menuId: string, caraMasak: string) {
+  return pkgStore.getProductPrice(menuId, caraMasak as CaraMasakId)
 }
 
 // ── Emoji ──
@@ -416,6 +437,11 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
           <div class="flex items-center gap-1 shrink-0">
             <span v-if="c.paid" class="rounded-full px-1.5 py-0.5 text-[10px] font-bold" style="background: var(--color-green-100); color: var(--color-green-700);">✅</span>
             <span v-if="c.shipped" class="rounded-full px-1.5 py-0.5 text-[10px] font-bold" style="background: var(--color-blue-100); color: var(--color-blue-700);">📦</span>
+            <button @click.stop="openInvoice(c)"
+              class="flex h-7 w-7 items-center justify-center rounded-xl text-xs active:scale-90"
+              style="color: var(--color-pink-500); background: #FCE4EC;"
+              title="Salin Invoice"
+            >📄</button>
             <button @click.stop="deleteCustomer(c.id)"
               class="flex h-7 w-7 items-center justify-center rounded-xl text-xs font-bold active:scale-90"
               style="color: var(--color-red-400); background: #FEE2E2;"
@@ -440,6 +466,30 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
         <div v-if="c.discount > 0" class="text-[10px] font-semibold" style="color: #B91C1C;">🏷️ Diskon Rp{{ (c.discount || 0).toLocaleString('id-ID') }}</div>
       </div>
     </div>
+
+    <!-- Invoice modal -->
+    <Teleport to="body">
+      <div v-if="invoiceCustomer"
+        @click.self="closeInvoice"
+        style="position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; padding: 16px;"
+      >
+        <div style="background: white; border-radius: 24px; padding: 20px; max-width: 640px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.15);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <span style="font-size: 14px; font-weight: 700; color: #e85d75;">🧾 Invoice {{ invoiceCustomer.name }}</span>
+            <button @click="closeInvoice" style="background: none; border: none; font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 8px; color: #999;">✕</button>
+          </div>
+          <InvoiceImage
+            v-if="invoiceCustomer"
+            :key="invoiceCustomer.id"
+            :customer="invoiceCustomer"
+            :po-label="po?.label ?? ''"
+            :get-package-by-id="getPackageById"
+            :get-menu-name="getMenuName"
+            :get-harga-porsi="getHargaPorsi"
+          />
+        </div>
+      </div>
+    </Teleport>
 
     <!-- Close PO -->
     <button @click="poStore.closeOrder(props.poId)"

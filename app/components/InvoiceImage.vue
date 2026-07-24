@@ -1,17 +1,7 @@
 <script setup lang="ts">
 import { toPng } from 'html-to-image'
 import type { CustomerOrder } from '~/types'
-import { formatInvoiceText } from '~/utils/invoice'
 import { MERCHANT_INFO } from '~/utils/invoice'
-
-interface BakarKukusLineItem {
-  menuId: string
-  caraMasak: string
-  name: string
-  jumlahPorsi: number
-  harga: number
-  total: number
-}
 
 interface PackageWithQty {
   id: string
@@ -32,44 +22,54 @@ interface Props {
 const props = defineProps<Props>()
 
 const invoiceEl = ref<HTMLDivElement | null>(null)
+const copying = ref(false)
+const copied = ref(false)
 
-// ── Computed data from props (for HTML template) ──
+// ── Computed ──
 
 const packagesWithQty = computed<PackageWithQty[]>(() => {
-  return props.customer.items.map(item => {
-    const pkg = props.getPackageById(item.packageId)
-    return {
-      id: item.packageId,
-      name: pkg?.name ?? item.packageId,
-      price: pkg?.price ?? 0,
-      qty: item.qty,
-      extraChiliOil: item.extraChiliOil ?? 0,
-    }
-  }).filter(p => p.qty > 0)
-})
-
-const bakarKukusLines = computed<BakarKukusLineItem[]>(() => {
-  if (!props.customer.bakarKukusItems) return []
-  return props.customer.bakarKukusItems
-    .filter(b => b.caraMasak === 'bakar' || b.caraMasak === 'kukus')
-    .map(b => {
-      const harga = props.getHargaPorsi?.(b.menuId, b.caraMasak) ?? (b.caraMasak === 'bakar' ? 18000 : 16000)
+  return props.customer.items
+    .filter(i => {
+      const v = i.variant?.toLowerCase()
+      return v !== 'bakar' && v !== 'kukus' && i.productId !== 'chili-oil'
+    })
+    .map(item => {
+      const pkg = props.getPackageById(item.productId)
       return {
-        menuId: b.menuId,
-        caraMasak: b.caraMasak,
-        name: props.getMenuName(b.menuId) ?? b.menuId,
-        jumlahPorsi: b.jumlahPorsi,
-        harga,
-        total: b.jumlahPorsi * harga,
+        id: item.productId,
+        name: pkg?.name ?? item.productId,
+        price: pkg?.price ?? 0,
+        qty: item.qty,
+        extraChiliOil: 0,
       }
     })
+    .filter(p => p.qty > 0)
 })
 
-const chiliCount = computed(() =>
-  packagesWithQty.value.reduce((s, p) => s + p.extraChiliOil, 0),
-)
+const bakarKukusLines = computed(() => {
+  const items = props.customer.items.filter(i => {
+    const v = i.variant?.toLowerCase()
+    return v === 'bakar' || v === 'kukus'
+  })
+  return items.map(item => {
+    const cm = item.variant!.toLowerCase()
+    const harga = props.getHargaPorsi?.(item.productId, cm) ?? (cm === 'bakar' ? 18000 : 16000)
+    return {
+      menuId: item.productId,
+      caraMasak: cm as 'bakar' | 'kukus',
+      name: props.getMenuName(item.productId) ?? item.productId,
+      jumlahPorsi: item.qty,
+      harga,
+      total: item.qty * harga,
+    }
+  })
+})
 
-const chiliTotal = computed(() => chiliCount.value * 2000)
+const chiliItem = computed(() =>
+  props.customer.items.find(i => i.productId === 'chili-oil'),
+)
+const chiliCount = computed(() => chiliItem.value?.qty ?? 0)
+const chiliTotal = computed(() => chiliCount.value * (chiliItem.value?.unitPrice ?? 2000))
 
 const subtotalItems = computed(() => {
   const pkgTotal = packagesWithQty.value.reduce((s, p) => s + p.price * p.qty, 0)
@@ -78,17 +78,11 @@ const subtotalItems = computed(() => {
 })
 
 const grandTotal = computed(() =>
-  subtotalItems.value + (props.customer.shippingFee || 0),
+  Math.max(0, subtotalItems.value + (props.customer.shippingFee || 0) - (props.customer.discount || 0)),
 )
 
 const hasItems = computed(() =>
   packagesWithQty.value.length > 0 || bakarKukusLines.value.length > 0,
-)
-
-// ── Text output ──
-
-const invoiceText = computed(() =>
-  formatInvoiceText(props.customer, props.poLabel, props.getPackageById, props.getMenuName),
 )
 
 // ── Image generation ──
@@ -102,7 +96,6 @@ async function generateImage(): Promise<Blob | null> {
       backgroundColor: '#ffffff',
       cacheBust: true,
     })
-    // dataUrl → blob
     const bin = atob(dataUrl.split(',')[1]!)
     const buf = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i)
@@ -113,118 +106,247 @@ async function generateImage(): Promise<Blob | null> {
   }
 }
 
-defineExpose({ generateImage, invoiceText })
+async function copyImageToClipboard() {
+  if (copying.value) return
+  copying.value = true
+  copied.value = false
+  try {
+    const blob = await generateImage()
+    if (!blob) throw new Error('generate failed')
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'image/png': blob }),
+    ])
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 2000)
+  } catch (err) {
+    console.error('copy failed', err)
+  } finally {
+    copying.value = false
+  }
+}
 
-// ── Rp formatter ──
+defineExpose({ generateImage, copyImageToClipboard })
 
 function rp(n: number): string {
   return 'Rp' + n.toLocaleString('id-ID')
 }
+
+const itemNo = (i: number) => String(i + 1)
 </script>
 
 <template>
+  <!-- Hidden render target -->
   <div
     ref="invoiceEl"
-    style="position: absolute; left: 0; top: 0; z-index: -999; opacity: 0; pointer-events: none; background: white; width: 420px; padding: 28px; border-radius: 8px; font-family: system-ui, -apple-system, sans-serif;"
+    style="position: absolute; left: 0; top: 0; z-index: -999; opacity: 0; pointer-events: none; width: 600px;"
   >
-    <!-- Header -->
-    <div style="text-align: center; margin-bottom: 20px;">
-      <div style="font-size: 11px; color: #888;">{{ MERCHANT_INFO.brand }}</div>
-      <div style="font-size: 20px; font-weight: 700; color: #1a1a1a;">{{ MERCHANT_INFO.name }}</div>
+    <div
+      style="
+        width: 600px;
+        background: #fff8f6;
+        border-radius: 24px;
+        padding: 32px;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        box-sizing: border-box;
+      "
+    >
+      <!-- ═══ Header ═══ -->
+      <div style="text-align: center; margin-bottom: 24px;">
+        <div style="font-size: 28px; line-height: 1.4;">🥟✨🫶</div>
+        <div style="margin-top: 4px; font-size: 22px; font-weight: 800; color: #e85d75; letter-spacing: 1px;">
+          {{ MERCHANT_INFO.name }}
+        </div>
+        <div style="font-size: 10px; color: #f0a0b0; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; margin-top: 2px;">
+          {{ MERCHANT_INFO.brand }}
+        </div>
+        <div
+          style="
+            display: inline-block;
+            margin-top: 10px;
+            padding: 6px 20px;
+            border-radius: 100px;
+            background: #fce4ec;
+            color: #d6335a;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 1px;
+          "
+        >
+          {{ MERCHANT_INFO.title }}
+        </div>
+      </div>
+
+      <!-- ═══ Customer Info ═══ -->
+      <div style="background: #ffffff; border-radius: 16px; padding: 16px 20px; margin-bottom: 16px; border: 2px dashed #fbc4c4;">
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+          <span style="font-size: 16px;">👤</span>
+          <span style="font-size: 14px; font-weight: 700; color: #2d2d2d;">{{ customer.name }}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 12px;">📅</span>
+          <span style="font-size: 12px; color: #888; font-weight: 500;">{{ poLabel }}</span>
+        </div>
+      </div>
+
+      <!-- ═══ Items Table ═══ -->
+      <div v-if="hasItems" style="background: #ffffff; border-radius: 16px; overflow: hidden; border: 2px dashed #fbc4c4;">
+        <!-- Table header -->
+        <div
+          style="
+            display: grid;
+            grid-template-columns: 32px 1fr 48px 90px 90px;
+            gap: 4px;
+            padding: 10px 16px;
+            background: #fce4ec;
+            font-size: 10px;
+            font-weight: 700;
+            color: #d6335a;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+          "
+        >
+          <div>No</div>
+          <div>Produk</div>
+          <div style="text-align: center;">Qty</div>
+          <div style="text-align: right;">Harga</div>
+          <div style="text-align: right;">Total</div>
+        </div>
+
+        <!-- Frozen packages -->
+        <div v-for="(pkg, i) in packagesWithQty" :key="pkg.id"
+          style="display: grid; grid-template-columns: 32px 1fr 48px 90px 90px; gap: 4px; padding: 10px 16px; border-top: 1px solid #fce4ec;"
+        >
+          <div style="font-size: 11px; color: #bbb; font-weight: 600;">{{ itemNo(i) }}</div>
+          <div style="font-size: 12px; font-weight: 700; color: #2d2d2d;">{{ pkg.name }}</div>
+          <div style="font-size: 12px; text-align: center; font-weight: 600; color: #555;">{{ pkg.qty }}</div>
+          <div style="font-size: 11px; text-align: right; color: #888;">{{ rp(pkg.price) }}</div>
+          <div style="font-size: 12px; text-align: right; font-weight: 700; color: #e85d75;">{{ rp(pkg.qty * pkg.price) }}</div>
+        </div>
+
+        <!-- Bakar/Kukus -->
+        <div v-for="item in bakarKukusLines" :key="item.menuId + item.caraMasak"
+          style="display: grid; grid-template-columns: 32px 1fr 48px 90px 90px; gap: 4px; padding: 10px 16px; border-top: 1px solid #fce4ec;"
+        >
+          <div style="font-size: 11px; color: #bbb; font-weight: 600;"></div>
+          <div style="font-size: 12px; font-weight: 700; color: #2d2d2d;">
+            {{ item.name }}
+            <span style="display: inline-block; padding: 1px 8px; border-radius: 100px; font-size: 9px; font-weight: 700; margin-left: 4px; vertical-align: middle;"
+              :style="{
+                background: item.caraMasak === 'bakar' ? '#fff0e6' : '#e6f0ff',
+                color: item.caraMasak === 'bakar' ? '#c2410c' : '#1d4ed8',
+              }"
+            >{{ item.caraMasak === 'bakar' ? 'Bakar' : 'Kukus' }}</span>
+          </div>
+          <div style="font-size: 12px; text-align: center; font-weight: 600; color: #555;">{{ item.jumlahPorsi }}</div>
+          <div style="font-size: 11px; text-align: right; color: #888;">{{ rp(item.harga) }}</div>
+          <div style="font-size: 12px; text-align: right; font-weight: 700; color: #e85d75;">{{ rp(item.total) }}</div>
+        </div>
+
+        <!-- Chili oil -->
+        <div v-if="chiliCount > 0"
+          style="display: grid; grid-template-columns: 32px 1fr 48px 90px 90px; gap: 4px; padding: 10px 16px; border-top: 1px solid #fce4ec; background: #fffbeb;"
+        >
+          <div style="font-size: 11px; color: #bbb;"></div>
+          <div style="font-size: 12px; font-weight: 600; color: #b45309;">🌶️ Extra Chili Oil</div>
+          <div style="font-size: 12px; text-align: center; font-weight: 600; color: #b45309;">{{ chiliCount }}</div>
+          <div style="font-size: 11px; text-align: right; color: #b45309;">{{ rp(2000) }}</div>
+          <div style="font-size: 12px; text-align: right; font-weight: 700; color: #b45309;">{{ rp(chiliTotal) }}</div>
+        </div>
+
+        <!-- Shipping -->
+        <div v-if="customer.shippingFee > 0"
+          style="display: grid; grid-template-columns: 32px 1fr 48px 90px 90px; gap: 4px; padding: 10px 16px; border-top: 1px solid #fce4ec; background: #f0f9ff;"
+        >
+          <div style="font-size: 11px; color: #bbb;"></div>
+          <div style="font-size: 12px; font-weight: 600; color: #0369a1;">🚚 Ongkir</div>
+          <div style="font-size: 12px; text-align: center;"></div>
+          <div style="font-size: 11px; text-align: right;"></div>
+          <div style="font-size: 12px; text-align: right; font-weight: 700; color: #0369a1;">{{ rp(customer.shippingFee) }}</div>
+        </div>
+
+        <!-- Discount -->
+        <div v-if="customer.discount > 0"
+          style="display: grid; grid-template-columns: 32px 1fr 48px 90px 90px; gap: 4px; padding: 10px 16px; border-top: 1px solid #fce4ec; background: #fef2f2;"
+        >
+          <div style="font-size: 11px; color: #bbb;"></div>
+          <div style="font-size: 12px; font-weight: 600; color: #b91c1c;">🏷️ Diskon</div>
+          <div style="font-size: 12px; text-align: center;"></div>
+          <div style="font-size: 11px; text-align: right;"></div>
+          <div style="font-size: 12px; text-align: right; font-weight: 700; color: #b91c1c;">−{{ rp(customer.discount) }}</div>
+        </div>
+      </div>
+
+      <!-- ═══ Grand Total ═══ -->
       <div
-        style="margin-top: 8px; font-size: 13px; font-weight: 600; color: #444; letter-spacing: 2px; border-top: 1px dashed #ddd; border-bottom: 1px dashed #ddd; padding: 6px 0;"
+        v-if="hasItems"
+        style="
+          margin-top: 12px;
+          background: #e85d75;
+          border-radius: 16px;
+          padding: 14px 20px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        "
       >
-        {{ MERCHANT_INFO.title }}
+        <span style="font-size: 14px; font-weight: 800; color: #ffffff; letter-spacing: 1px;">TOTAL</span>
+        <span style="font-size: 20px; font-weight: 800; color: #ffffff;">{{ rp(grandTotal) }}</span>
+      </div>
+
+      <!-- ═══ Payment Info ═══ -->
+      <div style="margin-top: 20px; background: #ffffff; border-radius: 16px; padding: 16px 20px; border: 2px dashed #fbc4c4;">
+        <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 8px;">
+          <span style="font-size: 14px;">🏦</span>
+          <span style="font-size: 12px; font-weight: 700; color: #2d2d2d;">Transfer ke:</span>
+        </div>
+        <div style="font-size: 14px; font-weight: 800; color: #e85d75;">{{ MERCHANT_INFO.bank }} {{ MERCHANT_INFO.accountNumber }}</div>
+        <div style="font-size: 12px; color: #888; font-weight: 500;">a.n. {{ MERCHANT_INFO.accountName }}</div>
+      </div>
+
+      <!-- ═══ Footer ═══ -->
+      <div style="margin-top: 20px; text-align: center; border-top: 2px dotted #fbc4c4; padding-top: 16px;">
+        <div style="font-size: 11px; color: #f0a0b0; line-height: 1.8; font-weight: 500;">
+          {{ MERCHANT_INFO.phone1 }} / {{ MERCHANT_INFO.phone2 }}
+        </div>
+        <div style="font-size: 11px; color: #f0a0b0; font-weight: 500;">
+          {{ MERCHANT_INFO.ig }} · {{ MERCHANT_INFO.address }}
+        </div>
+        <div style="margin-top: 10px; font-size: 13px; font-weight: 700; color: #e85d75; font-style: italic;">
+          {{ MERCHANT_INFO.footer }} 🥟
+        </div>
       </div>
     </div>
+  </div>
 
-    <!-- Customer info -->
-    <div style="font-size: 12px; color: #555; margin-bottom: 16px; line-height: 1.8;">
-      <div>Nama Pembeli: <strong style="color: #1a1a1a;">{{ customer.name }}</strong></div>
-      <div>Tanggal: <strong style="color: #1a1a1a;">{{ poLabel }}</strong></div>
-    </div>
-
-    <!-- Items table -->
-    <table v-if="hasItems" style="width: 100%; font-size: 11px; border-collapse: collapse;">
-      <thead>
-        <tr style="border-bottom: 2px solid #1a1a1a; color: #555; font-weight: 600;">
-          <td style="padding: 6px 4px;">No.</td>
-          <td style="padding: 6px 4px;">Produk</td>
-          <td style="padding: 6px 4px; text-align: center;">Qty</td>
-          <td style="padding: 6px 4px; text-align: right;">Harga</td>
-          <td style="padding: 6px 4px; text-align: right;">Total</td>
-        </tr>
-      </thead>
-      <tbody>
-        <!-- Frozen packages -->
-        <tr
-          v-for="(pkg, i) in packagesWithQty"
-          :key="pkg.id"
-          style="border-bottom: 1px solid #eee;"
-        >
-          <td style="padding: 6px 4px; color: #888;">{{ i + 1 }}</td>
-          <td style="padding: 6px 4px; font-weight: 600; color: #1a1a1a;">{{ pkg.name }}</td>
-          <td style="padding: 6px 4px; text-align: center;">{{ pkg.qty }}</td>
-          <td style="padding: 6px 4px; text-align: right; color: #555;">{{ rp(pkg.price) }}</td>
-          <td style="padding: 6px 4px; text-align: right; font-weight: 600;">{{ rp(pkg.qty * pkg.price) }}</td>
-        </tr>
-        <!-- Bakar/Kukus items -->
-        <tr
-          v-for="item in bakarKukusLines"
-          :key="item.menuId + item.caraMasak"
-          style="border-bottom: 1px solid #eee;"
-        >
-          <td style="padding: 6px 4px; color: #888;"></td>
-          <td style="padding: 6px 4px; font-weight: 600; color: #1a1a1a;">
-            {{ item.name }} ({{ item.caraMasak === 'bakar' ? 'Bakar' : 'Kukus' }})
-          </td>
-          <td style="padding: 6px 4px; text-align: center;">{{ item.jumlahPorsi }} porsi</td>
-          <td style="padding: 6px 4px; text-align: right; color: #555;">{{ rp(item.harga) }}</td>
-          <td style="padding: 6px 4px; text-align: right; font-weight: 600;">{{ rp(item.total) }}</td>
-        </tr>
-        <!-- Chili oil note -->
-        <tr v-if="chiliCount > 0">
-          <td colspan="5" style="padding: 4px; font-size: 10px; color: #d97706; text-align: right;">
-            🌶️ +{{ chiliCount }} chili oil extra ({{ rp(chiliTotal) }})
-          </td>
-        </tr>
-        <!-- Shipping fee -->
-        <tr v-if="customer.shippingFee > 0" style="border-bottom: 1px solid #eee;">
-          <td style="padding: 6px 4px; color: #888;"></td>
-          <td style="padding: 6px 4px; font-weight: 600; color: #1a1a1a;" colspan="2">Ongkir</td>
-          <td style="padding: 6px 4px; text-align: right; color: #555;"></td>
-          <td style="padding: 6px 4px; text-align: right; font-weight: 600;">{{ rp(customer.shippingFee) }}</td>
-        </tr>
-      </tbody>
-    </table>
-
-    <!-- Total -->
-    <div
-      v-if="hasItems"
-      style="margin-top: 12px; border-top: 2px solid #1a1a1a; padding-top: 8px; text-align: right; font-size: 16px; font-weight: 700;"
+  <!-- ═══ Copy Button (visible in UI) ═══ -->
+  <div style="margin-top: 8px;">
+    <button
+      @click="copyImageToClipboard"
+      :disabled="copying || !hasItems"
+      style="
+        width: 100%;
+        padding: 12px 0;
+        border-radius: 14px;
+        border: none;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      "
+      :style="{
+        background: copied ? '#d1fae5' : copying ? '#fef3c7' : '#e85d75',
+        color: copied ? '#065f46' : copying ? '#92400e' : '#ffffff',
+        opacity: (!hasItems || copying) ? 0.6 : 1,
+      }"
     >
-      TOTAL: {{ rp(grandTotal) }}
-    </div>
-
-    <!-- Payment info -->
-    <div style="margin-top: 20px; font-size: 11px; color: #555; line-height: 1.8;">
-      <div style="font-weight: 600; color: #1a1a1a;">Transfer</div>
-      <div>{{ MERCHANT_INFO.bank }} &nbsp; {{ MERCHANT_INFO.accountNumber }}</div>
-      <div>a.n. {{ MERCHANT_INFO.accountName }}</div>
-    </div>
-
-    <!-- Contact -->
-    <div
-      style="margin-top: 16px; font-size: 10px; color: #888; line-height: 1.8; border-top: 1px dashed #ddd; padding-top: 12px;"
-    >
-      <div>{{ MERCHANT_INFO.phone1 }} / {{ MERCHANT_INFO.phone2 }}</div>
-      <div>{{ MERCHANT_INFO.ig }}</div>
-      <div>{{ MERCHANT_INFO.address }}</div>
-    </div>
-
-    <!-- Footer -->
-    <div style="margin-top: 16px; text-align: center; font-size: 11px; color: #aaa; font-style: italic;">
-      {{ MERCHANT_INFO.footer }} 🥟
-    </div>
+      <span v-if="copied">✅</span>
+      <span v-else-if="copying">⏳</span>
+      <span v-else>📋</span>
+      <span>{{ copied ? 'Tersalin!' : copying ? 'Memproses...' : 'Salin Invoice' }}</span>
+    </button>
   </div>
 </template>
