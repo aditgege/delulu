@@ -180,13 +180,16 @@ async function deleteCustomer(id: string) {
 }
 
 // ── Invoice ──
+const showInvoiceDrawer = ref(false)
 const invoiceCustomer = ref<CustomerOrder | null>(null)
 
 function openInvoice(c: CustomerOrder) {
   invoiceCustomer.value = c
+  showInvoiceDrawer.value = true
 }
 function closeInvoice() {
-  invoiceCustomer.value = null
+  showInvoiceDrawer.value = false
+  setTimeout(() => { invoiceCustomer.value = null }, 300)
 }
 
 function getPackageById(id: string): { name: string; price?: number } | undefined {
@@ -439,7 +442,7 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
             <span v-if="c.shipped" class="rounded-full px-1.5 py-0.5 text-[10px] font-bold" style="background: var(--color-blue-100); color: var(--color-blue-700);">📦</span>
             <button @click.stop="openInvoice(c)"
               class="flex h-7 w-7 items-center justify-center rounded-xl text-xs active:scale-90"
-              style="color: var(--color-pink-500); background: #FCE4EC;"
+              style="color: var(--color-blue-500); background: var(--color-blue-50);"
               title="Salin Invoice"
             >📄</button>
             <button @click.stop="deleteCustomer(c.id)"
@@ -467,19 +470,11 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
       </div>
     </div>
 
-    <!-- Invoice modal -->
-    <Teleport to="body">
-      <div v-if="invoiceCustomer"
-        @click.self="closeInvoice"
-        style="position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; padding: 16px;"
-      >
-        <div style="background: white; border-radius: 24px; padding: 20px; max-width: 640px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.15);">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-            <span style="font-size: 14px; font-weight: 700; color: #e85d75;">🧾 Invoice {{ invoiceCustomer.name }}</span>
-            <button @click="closeInvoice" style="background: none; border: none; font-size: 20px; cursor: pointer; padding: 4px 8px; border-radius: 8px; color: #999;">✕</button>
-          </div>
+    <!-- Invoice Drawer -->
+    <UDrawer v-model:open="showInvoiceDrawer" title="🧾 Invoice" direction="bottom" dismissible close>
+      <template #body>
+        <div v-if="invoiceCustomer" class="px-1 pb-6">
           <InvoiceImage
-            v-if="invoiceCustomer"
             :key="invoiceCustomer.id"
             :customer="invoiceCustomer"
             :po-label="po?.label ?? ''"
@@ -488,8 +483,8 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
             :get-harga-porsi="getHargaPorsi"
           />
         </div>
-      </div>
-    </Teleport>
+      </template>
+    </UDrawer>
 
     <!-- Close PO -->
     <button @click="poStore.closeOrder(props.poId)"
