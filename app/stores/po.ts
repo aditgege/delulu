@@ -32,14 +32,7 @@ export const usePoStore = defineStore('po', () => {
             qty: i.qty,
             unitPrice: i.unitPrice || 0,
           })),
-          // Backward compat: build bakarKukusItems from unified items
-          bakarKukusItems: (c.items || [])
-            .filter((i: any) => i.variant && ['bakar', 'kukus'].includes(i.variant.toLowerCase()))
-            .map((i: any) => ({
-              menuId: i.productId,
-              caraMasak: i.variant.toLowerCase(),
-              jumlahPorsi: i.qty,
-            })),
+
         })),
         createdAt: detail.order.created_at,
         closed: detail.order.closed,
@@ -73,7 +66,7 @@ export const usePoStore = defineStore('po', () => {
     if (!po) return null
     const customer: CustomerOrder = {
       id: nextId(), name,
-      items: [], bakarKukusItems: [], shippingFee: 0, discount: 0, paid: false, shipped: false,
+      items: [], shippingFee: 0, discount: 0, paid: false, shipped: false,
     }
     await $fetch(`/api/orders/${poId}/customers`, {
       method: 'POST',
@@ -239,14 +232,6 @@ export const usePoStore = defineStore('po', () => {
     )
   }
 
-  function totalBakarKukusPorsiSold(): number {
-    return getClosedOrders().reduce((s, o) =>
-      s + o.customers.reduce((sc, c) =>
-        sc + (c.bakarKukusItems ?? []).reduce((si, i) => si + i.jumlahPorsi, 0), 0
-      ), 0
-    )
-  }
-
   return {
     orders, loaded,
     ensureLoaded,
@@ -256,7 +241,7 @@ export const usePoStore = defineStore('po', () => {
     setCustomerItem, setShippingFee, togglePaid, toggleShipped,
     setDiscount,
     customerTotal, orderTotal,
-    getClosedOrders, totalRevenue, totalCustomers, totalPackagesSold, totalBakarKukusPorsiSold,
+    getClosedOrders, totalRevenue, totalCustomers, totalPackagesSold,
   }
 })
 

@@ -85,7 +85,6 @@ export interface CustomerOrder {
   id: string
   name: string
   items: OrderLine[]
-  bakarKukusItems?: { menuId: string; caraMasak: CaraMasakId; jumlahPorsi: number }[]
   shippingFee: number
   discount: number
   paid: boolean

@@ -213,6 +213,27 @@ const emojiMap: Record<string, string> = {
 function e(id: string) { return emojiMap[id] || '📦' }
 function mn(id: string) { return pkgStore.getMenuById(id)?.name || id }
 function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
+
+// ── Delete PO with PIN ──
+const deleting = ref(false)
+const pinInput = ref('')
+const pinError = ref(false)
+const pinLoading = ref(false)
+
+function startDelete() { deleting.value = true; pinInput.value = ''; pinError.value = false }
+function cancelDelete() { deleting.value = false; pinInput.value = ''; pinError.value = false }
+async function confirmDelete() {
+  if (!pinInput.value) return
+  pinLoading.value = true; pinError.value = false
+  try {
+    const res = await $fetch<{ status: string }>('/api/auth', { method: 'PUT', body: { pin: pinInput.value } })
+    if (res.status === 'ok') {
+      await poStore.deleteOrder(props.poId)
+      navigateTo('/')
+    } else { pinError.value = true }
+  } catch { pinError.value = true }
+  finally { pinLoading.value = false }
+}
 </script>
 
 <template>
@@ -487,10 +508,40 @@ function pn(id: string) { return pkgStore.getProductById(id)?.name || id }
     </UDrawer>
 
     <!-- Close PO -->
-    <button @click="poStore.closeOrder(props.poId)"
+    <button v-if="po?.closed === false" @click="poStore.closeOrder(props.poId)"
       class="w-full rounded-2xl border py-3 text-xs font-bold active:scale-95 transition-all"
       style="background: var(--color-orange-50); border-color: var(--color-orange-200); color: var(--color-orange-700);"
     >📦 Tutup PO</button>
 
+    <!-- Delete PO (require PIN) -->
+    <button @click="startDelete"
+      class="w-full rounded-2xl border py-3 text-xs font-bold active:scale-95 transition-all"
+      style="background: #FEF2F2; border-color: #FECACA; color: #DC2626;"
+    >🗑️ Hapus PO ini</button>
+
   </div>
+
+  <!-- PIN confirmation drawer -->
+  <UDrawer v-model:open="deleting" title="⚠️ Hapus PO" direction="bottom" dismissible close>
+    <template #body>
+      <div class="space-y-4 pb-6">
+        <div class="text-xs font-semibold text-center" style="color: var(--color-ink-500);">Semua data PO akan dihapus permanen. Masukkan PIN buat konfirmasi.</div>
+        <input v-model="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Masukkan PIN"
+          class="w-full rounded-xl border px-4 py-3 text-center text-lg font-bold outline-none"
+          :style="{ borderColor: pinError ? '#DC2626' : 'var(--color-blue-200)' }"
+          @keyup.enter="confirmDelete" autofocus>
+        <div v-if="pinError" class="text-center text-xs font-bold" style="color: #DC2626;">PIN salah, coba lagi</div>
+        <div class="flex gap-2">
+          <button @click="cancelDelete"
+            class="flex-1 rounded-xl py-3 text-sm font-bold active:scale-95"
+            style="background: var(--color-cream-50); color: var(--color-ink-700);">Batal</button>
+          <button @click="confirmDelete" :disabled="pinLoading || !pinInput"
+            class="flex-1 rounded-xl py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-50"
+            style="background: #DC2626;">
+            {{ pinLoading ? 'Memverifikasi...' : '🗑️ Hapus' }}
+          </button>
+        </div>
+      </div>
+    </template>
+  </UDrawer>
 </template>

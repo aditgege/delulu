@@ -70,9 +70,6 @@ const bestSellers = computed(() => {
           count.set(comp.menuId, (count.get(comp.menuId) || 0) + comp.qty * item.qty)
         }
       }
-      for (const bk of c.bakarKukusItems || []) {
-        count.set(bk.menuId, (count.get(bk.menuId) || 0) + bk.jumlahPorsi * 4)
-      }
     }
   }
   return [...count.entries()]

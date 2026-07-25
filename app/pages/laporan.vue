@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { usePoStore } from '~/stores/po'
 import { usePackageStore } from '~/stores/packages'
+import { toPng } from 'html-to-image'
 import type { PurchaseOrder } from '~/types'
 
 definePageMeta({ title: 'Laporan Keuangan' })
@@ -25,9 +26,6 @@ function calcModal(po: PurchaseOrder): number {
   for (const c of po.customers) {
     for (const item of c.items) {
       total += getHpp(item.productId, item.variant) * item.qty
-    }
-    for (const bk of c.bakarKukusItems || []) {
-      total += getHpp(bk.menuId, bk.caraMasak) * bk.jumlahPorsi
     }
   }
   return total
@@ -109,9 +107,6 @@ const bestSellers = computed(() => {
           count.set(comp.menuId, (count.get(comp.menuId) || 0) + comp.qty * item.qty)
         }
       }
-      for (const bk of c.bakarKukusItems || []) {
-        count.set(bk.menuId, (count.get(bk.menuId) || 0) + bk.jumlahPorsi * 4)
-      }
     }
   }
   return [...count.entries()]
@@ -126,6 +121,58 @@ const emojiMap: Record<string, string> = {
 }
 function e(id: string) { return emojiMap[id] || '📦' }
 function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
+
+// ── Image share (html-to-image) ──
+const reportEl = ref<HTMLDivElement | null>(null)
+const copyingImg = ref(false)
+const copiedImg = ref(false)
+const sharing = ref(false)
+const downloadReady = ref<Blob | null>(null)
+
+async function generateReportImage(): Promise<Blob | null> {
+  if (!reportEl.value) return null
+  try {
+    await new Promise(r => requestAnimationFrame(r))
+    await new Promise(r => setTimeout(r, 100))
+    const dataUrl = await toPng(reportEl.value, { quality: 1, pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true })
+    const bin = atob(dataUrl.split(',')[1]!)
+    const buf = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i)
+    return new Blob([buf], { type: 'image/png' })
+  } catch { return null }
+}
+
+async function copyImage() {
+  if (copyingImg.value) return
+  copyingImg.value = true; copiedImg.value = false; downloadReady.value = null
+  const blob = await generateReportImage()
+  if (!blob) { copyingImg.value = false; return }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    copiedImg.value = true; setTimeout(() => { copiedImg.value = false }, 2000)
+  } catch { downloadReady.value = blob }
+  finally { copyingImg.value = false }
+}
+
+async function shareImage() {
+  if (sharing.value) return
+  sharing.value = true
+  const blob = await generateReportImage()
+  if (!blob) { sharing.value = false; return }
+  const file = new File([blob], 'laporan-delulul.png', { type: 'image/png' })
+  try { await navigator.share({ files: [file], title: 'Laporan Keuangan Delulul' }) }
+  catch { /* silent */ }
+  finally { sharing.value = false }
+}
+
+function downloadImage() {
+  if (!downloadReady.value) return
+  const url = URL.createObjectURL(downloadReady.value)
+  const a = document.createElement('a')
+  a.href = url; a.download = 'laporan-delulul.png'; a.click()
+  URL.revokeObjectURL(url); downloadReady.value = null
+}
+
 </script>
 
 <template>
@@ -146,6 +193,8 @@ function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
     </div>
 
     <template v-else>
+      <!-- Captured content for image share -->
+      <div ref="reportEl" class="space-y-4">
       <!-- Filter -->
       <div class="rounded-2xl border bg-white p-3.5" style="border-color: var(--color-blue-100);">
         <div class="flex gap-2 mb-3">
@@ -250,21 +299,39 @@ function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
         </div>
       </div>
 
-      <!-- Share button -->
+    </div> <!-- /reportEl -->
+
+    <!-- Share buttons -->
+    <div class="flex gap-2">
       <button @click="navigator.clipboard?.writeText(
         `📊 *Laporan Keuangan Delulu*\n` +
         `Revenue: ${fmtRp(totals.revenue)}\n` +
         `Modal: ${fmtRp(totals.modal)}\n` +
         `Laba: ${fmtRp(totals.laba)}\n` +
         `👤 Per Owner (50:50): ${fmtRp(totals.ownerShare)}\n` +
-        `\n🏆 Best Seller:\n` +
-        bestSellers.slice(0, 5).map((item, i) => `${i+1}. ${item.name} — ${item.total} pcs`).join('\n')
+        (bestSellers.length ? `\n🏆 Best Seller:\n` + bestSellers.slice(0, 5).map((item, i) => `${i+1}. ${item.name} — ${item.total} pcs`).join('\n') : '')
       )"
-        class="w-full rounded-2xl border py-3.5 text-sm font-bold active:scale-95 transition-all"
+        class="flex-1 rounded-2xl border py-3.5 text-sm font-bold active:scale-95 transition-all"
         style="background: #25D366; color: white; border: none;">
-        💬 Salin Laporan ke WA
+        💬 Salin ke WA
       </button>
-    </template>
+      <button @click="shareImage"
+        class="flex-1 rounded-2xl border py-3.5 text-sm font-bold active:scale-95 transition-all"
+        style="background: var(--color-blue-500); color: white; border: none;">
+        {{ sharing ? 'Mengirim...' : '📷 Bagikan Gambar' }}
+      </button>
+    </div>
+    <button @click="copyImage"
+      class="w-full rounded-2xl border py-3 text-xs font-bold active:scale-95 transition-all"
+      style="background: var(--color-cream-50); border-color: var(--color-blue-200); color: var(--color-ink-700);">
+      {{ copiedImg ? '✅ Tersalin!' : copyingImg ? 'Memproses...' : '📋 Salin Gambar ke Clipboard' }}
+    </button>
+    <button v-if="downloadReady" @click="downloadImage"
+      class="w-full rounded-2xl border py-3 text-xs font-bold active:scale-95"
+      style="background: var(--color-blue-50); border-color: var(--color-blue-200); color: var(--color-blue-700);">
+      ⬇️ Download Gambar (clipboard gagal)
+    </button>
+  </template>
 
-  </div>
+</div>
 </template>

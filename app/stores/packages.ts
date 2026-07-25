@@ -28,7 +28,7 @@ export const usePackageStore = defineStore('packages', () => {
     menus.value = raw[1].map((m: any) => ({ id: m.id, name: m.name, unit: m.unit, category: m.category, basePrice: m.base_price }))
     supplierPacks.value = raw[2].map((p: any) => ({ menuId: p.menu_id, label: p.label, sizePcs: p.size_pcs, price: p.price }))
     mixes.value = raw[3]
-    variants.value = raw[4].map((v: any) => ({ id: v.id, productId: v.product_id, name: v.name, price: v.price }))
+    variants.value = raw[4].map((v: any) => ({ id: v.id, productId: v.product_id, name: v.name, price: v.price, hpp: v.hpp }))
     compositions.value = raw[5].map((c: any) => ({ productId: c.product_id, menuId: c.menu_id, qty: c.qty }))
     loaded.value = true
   }
