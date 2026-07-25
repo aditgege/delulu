@@ -24,6 +24,7 @@ const props = defineProps<Props>()
 const invoiceEl = ref<HTMLDivElement | null>(null)
 const copying = ref(false)
 const copied = ref(false)
+const downloadReady = ref<Blob | null>(null)
 
 // ── Computed ──
 
@@ -115,26 +116,43 @@ async function generateImage(): Promise<Blob | null> {
   }
 }
 
-async function copyImageToClipboard() {
+async function copyOrDownload() {
   if (copying.value) return
   copying.value = true
   copied.value = false
+  downloadReady.value = null
+
+  const blob = await generateImage()
+  if (!blob) { copying.value = false; return }
+
+  // Try clipboard first
   try {
-    const blob = await generateImage()
-    if (!blob) throw new Error('generate failed')
     await navigator.clipboard.write([
       new ClipboardItem({ 'image/png': blob }),
     ])
     copied.value = true
     setTimeout(() => { copied.value = false }, 2000)
-  } catch (err) {
-    console.error('copy failed', err)
+    return
+  } catch {
+    // Clipboard unsupported (Safari <16.4, HTTP, etc) → fallback to download
+    downloadReady.value = blob
   } finally {
     copying.value = false
   }
 }
 
-defineExpose({ generateImage, copyImageToClipboard })
+function downloadImage() {
+  if (!downloadReady.value) return
+  const url = URL.createObjectURL(downloadReady.value)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `invoice-${props.customer.name}-${props.poLabel}.png`
+  a.click()
+  URL.revokeObjectURL(url)
+  downloadReady.value = null
+}
+
+defineExpose({ generateImage, copyImageToClipboard: copyOrDownload })
 
 function rp(n: number): string {
   return 'Rp' + n.toLocaleString('id-ID')
@@ -234,9 +252,10 @@ const itemNo = (i: number) => String(i + 1)
       </div>
     </div>
 
-    <!-- ═══ Copy Button ═══ -->
+    <!-- ═══ Copy / Download Button ═══ -->
     <button
-      @click="copyImageToClipboard"
+      v-if="!downloadReady"
+      @click="copyOrDownload"
       :disabled="copying || !hasItems"
       class="w-full rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
       :class="copied ? 'bg-green-100 text-green-700' : copying ? 'bg-yellow-50 text-yellow-700' : 'text-white'"
@@ -246,6 +265,14 @@ const itemNo = (i: number) => String(i + 1)
       <span v-else-if="copying">⏳</span>
       <span v-else>📋</span>
       <span>{{ copied ? 'Tersalin!' : copying ? 'Memproses...' : 'Salin Invoice' }}</span>
+    </button>
+    <!-- Clipboard gagal → fallback download -->
+    <button v-else
+      @click="downloadImage"
+      class="w-full rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2"
+      style="background: var(--color-cream-200); color: var(--color-ink-700);"
+    >
+      ⬇️ Download Image
     </button>
   </div>
 </template>
