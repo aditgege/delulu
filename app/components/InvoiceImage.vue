@@ -24,6 +24,7 @@ const props = defineProps<Props>()
 const invoiceEl = ref<HTMLDivElement | null>(null)
 const copying = ref(false)
 const copied = ref(false)
+const sharing = ref(false)
 const downloadReady = ref<Blob | null>(null)
 
 // ── Computed ──
@@ -141,6 +142,22 @@ async function copyOrDownload() {
   }
 }
 
+async function shareImage() {
+  if (sharing.value) return
+  sharing.value = true
+  const blob = await generateImage()
+  if (!blob) { sharing.value = false; return }
+
+  const file = new File([blob], `invoice-${props.customer.name}.png`, { type: 'image/png' })
+  try {
+    await navigator.share({ files: [file], title: `Invoice ${props.customer.name}` })
+  } catch {
+    // user cancelled or unsupported — silent
+  } finally {
+    sharing.value = false
+  }
+}
+
 function downloadImage() {
   if (!downloadReady.value) return
   const url = URL.createObjectURL(downloadReady.value)
@@ -252,27 +269,42 @@ const itemNo = (i: number) => String(i + 1)
       </div>
     </div>
 
-    <!-- ═══ Copy / Download Button ═══ -->
-    <button
-      v-if="!downloadReady"
-      @click="copyOrDownload"
-      :disabled="copying || !hasItems"
-      class="w-full rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-      :class="copied ? 'bg-green-100 text-green-700' : copying ? 'bg-yellow-50 text-yellow-700' : 'text-white'"
-      :style="!copied && !copying ? { background: 'var(--color-blue-500)' } : {}"
-    >
-      <span v-if="copied">✅</span>
-      <span v-else-if="copying">⏳</span>
-      <span v-else>📋</span>
-      <span>{{ copied ? 'Tersalin!' : copying ? 'Memproses...' : 'Salin Invoice' }}</span>
-    </button>
-    <!-- Clipboard gagal → fallback download -->
-    <button v-else
-      @click="downloadImage"
-      class="w-full rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2"
-      style="background: var(--color-cream-200); color: var(--color-ink-700);"
-    >
-      ⬇️ Download Image
-    </button>
+    <!-- ═══ Buttons ═══ -->
+    <div class="flex gap-2.5">
+      <!-- Copy / Download -->
+      <button
+        v-if="!downloadReady"
+        @click="copyOrDownload"
+        :disabled="copying || !hasItems"
+        class="flex-1 rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+        :class="copied ? 'bg-green-100 text-green-700' : copying ? 'bg-yellow-50 text-yellow-700' : 'text-white'"
+        :style="!copied && !copying ? { background: 'var(--color-blue-500)' } : {}"
+      >
+        <span v-if="copied">✅</span>
+        <span v-else-if="copying">⏳</span>
+        <span v-else>📋</span>
+        <span>{{ copied ? 'Tersalin!' : copying ? 'Memproses...' : 'Salin' }}</span>
+      </button>
+      <button v-else
+        @click="downloadImage"
+        class="flex-1 rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2"
+        style="background: var(--color-cream-200); color: var(--color-ink-700);"
+      >
+        ⬇️ Download
+      </button>
+
+      <!-- Share (Web Share API) -->
+      <button
+        @click="shareImage"
+        :disabled="sharing || !hasItems"
+        class="flex-1 rounded-xl py-3.5 text-sm font-bold active:scale-[0.97] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+        :class="sharing ? 'bg-yellow-50 text-yellow-700' : 'text-white'"
+        :style="!sharing ? { background: 'var(--color-blue-600)' } : {}"
+      >
+        <span v-if="sharing">⏳</span>
+        <span v-else>📤</span>
+        <span>{{ sharing ? 'Memproses...' : 'Share' }}</span>
+      </button>
+    </div>
   </div>
 </template>
