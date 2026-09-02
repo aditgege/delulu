@@ -11,8 +11,8 @@ export const MERCHANT_INFO = {
   title: 'NOTA PEMBELIAN',
   phone1: '082129897952',
   phone2: '082116815427',
-  ig: '@dimsumlulu',
-  address: 'Jl Saluyu III no.33',
+  ig: '@deluludimsum',
+  address: 'Jl Saluyu Indah III NO33',
   footer: 'Have a sweet day!',
 } as const
 
