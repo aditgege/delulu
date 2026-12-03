@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computeFullRecommendation } from '~/utils/optimizer'
+import { caraMasakOf, isCaraMasak } from '~/utils/caraMasak'
 import { usePackageStore } from '~/stores/packages'
 import { useInventoryStore } from '~/stores/inventory'
 import { usePoStore } from '~/stores/po'
@@ -70,15 +71,14 @@ const emojiMap: Record<string, string> = {
   'siomay-ayam': '🥟', 'siomay-udang': '🍤', 'siomay-kepiting': '🦀',
   'siomay-seafood': '🦐', 'siomay-nori': '🌿', 'siomay-mozzarella': '🧀',
   'hisitkau': '🥢', 'lumpia-kulit-tahu-ayam': '🌯', 'lumpia-kulit-tahu-udang': '🥟',
+  'chili-oil': '🌶️',
 }
 function e(id: string) { return emojiMap[id] || '📦' }
 function menuName(id: string) { return pkgStore.getMenuById(id)?.name || id }
 
 // ── Computed from aggregated items ──
-const bkVariants = new Set(['bakar', 'kukus'])
-
 function isBK(item: OrderLine): boolean {
-  return !!item.variant && bkVariants.has(item.variant.toLowerCase())
+  return isCaraMasak(item.variant)
 }
 
 function isBundle(item: OrderLine): boolean {
@@ -130,7 +130,7 @@ const totalStock = computed(() => visibleNeeds.value.reduce((s, n) => s + Math.m
 const totalKurang = computed(() => visibleNeeds.value.reduce((s, n) => s + n.netNeed, 0))
 
 function hargaPorsi(menuId: string, cm: string): number {
-  return pkgStore.getMenuCaraMasak(menuId, cm)?.hargaPorsi ?? (cm === 'bakar' ? 18000 : 16000)
+  return pkgStore.getMenuCaraMasak(menuId, cm)?.hargaPorsi ?? caraMasakOf(cm)?.fallbackPrice ?? 16000
 }
 
 const revenueFrozen = computed(() =>
@@ -139,20 +139,11 @@ const revenueFrozen = computed(() =>
     return s + l.qty * (product?.basePrice ?? 0)
   }, 0)
 )
-const revenueBakar = computed(() =>
-  items.value.filter(i => i.variant?.toLowerCase() === 'bakar').reduce((s, l) => {
-    const price = pkgStore.getProductPrice(l.productId, 'bakar')
-    return s + l.qty * price
-  }, 0)
+const revenueMatang = computed(() =>
+  items.value.filter(i => isBK(i)).reduce((s, l) =>
+    s + l.qty * pkgStore.getProductPrice(l.productId, l.variant), 0)
 )
-const revenueKukus = computed(() =>
-  items.value.filter(i => i.variant?.toLowerCase() === 'kukus').reduce((s, l) => {
-    const price = pkgStore.getProductPrice(l.productId, 'kukus')
-    return s + l.qty * price
-  }, 0)
-)
-const revenueMatang = computed(() => revenueBakar.value + revenueKukus.value)
-const totalRevenue = computed(() => revenueFrozen.value + revenueBakar.value + revenueKukus.value)
+const totalRevenue = computed(() => revenueFrozen.value + revenueMatang.value)
 const totalHpp = computed(() => result.value?.grandTotalCost ?? 0)
 const profit = computed(() => totalRevenue.value - totalHpp.value)
 const margin = computed(() => totalRevenue.value > 0 ? profit.value / totalRevenue.value : 0)
@@ -216,31 +207,39 @@ const mixContents = computed(() => {
 const bkLines = computed(() =>
   items.value.filter(i => isBK(i)).map(i => ({
     menuId: i.productId,
-    caraMasak: i.variant!.toLowerCase() as 'bakar' | 'kukus',
+    caraMasak: caraMasakOf(i.variant)!,
     jumlahPorsi: i.qty,
   }))
 )
 
 // Unified order display list
-interface OrderDisplayItem { id: string; badge: string; label: string; qty: number; price: number }
+interface OrderDisplayItem { id: string; badge: string; label: string; qty: number; price: number; bg: string }
 const unifiedOrderList = computed(() => {
   const out: OrderDisplayItem[] = []
   for (const fb of frozenBreakdown.value) {
-    out.push({ id: fb.id, badge: '❄️', label: fb.name, qty: fb.qty, price: fb.qty * fb.price })
+    out.push({ id: fb.id, badge: '❄️', label: fb.name, qty: fb.qty, price: fb.qty * fb.price, bg: 'white' })
   }
   for (const line of bkLines.value) {
-    const price = line.jumlahPorsi * hargaPorsi(line.menuId, line.caraMasak)
+    const price = line.jumlahPorsi * hargaPorsi(line.menuId, line.caraMasak.id)
     out.push({
-      id: line.menuId + '-' + line.caraMasak,
-      badge: line.caraMasak === 'bakar' ? '🔥' : '💨',
-      label: menuName(line.menuId) + ' ' + (line.caraMasak === 'bakar' ? 'Bakar' : 'Kukus'),
+      id: line.menuId + '-' + line.caraMasak.id,
+      badge: line.caraMasak.emoji,
+      label: menuName(line.menuId) + ' ' + line.caraMasak.name,
       qty: line.jumlahPorsi,
       price,
+      bg: line.caraMasak.bg,
     })
   }
-  const chili = items.value.find(i => i.productId === 'chili-oil')
-  if (chili && chili.qty > 0) {
-    out.push({ id: 'chili-oil', badge: '🌶️', label: 'Chili Oil', qty: chili.qty, price: chili.qty * (chili.unitPrice || 2000) })
+  for (const addon of items.value.filter(i => pkgStore.getProductById(i.productId)?.type === 'addon' && i.qty > 0)) {
+    const product = pkgStore.getProductById(addon.productId)
+    out.push({
+      id: addon.productId,
+      badge: e(addon.productId),
+      label: product?.name ?? addon.productId,
+      qty: addon.qty,
+      price: addon.qty * (addon.unitPrice || 0),
+      bg: '#FFFBEB',
+    })
   }
   return out
 })
@@ -350,7 +349,7 @@ const beliList = computed(() => {
         <div class="space-y-1">
           <div v-for="item in unifiedOrderList" :key="item.id"
             class="flex items-center justify-between rounded-xl px-3 py-2 text-sm"
-            :style="{ background: item.badge === '🔥' ? 'var(--color-orange-50)' : item.badge === '💨' ? 'var(--color-blue-50)' : item.badge === '🌶️' ? '#FFFBEB' : 'white' }">
+            :style="{ background: item.bg }">
             <span class="flex items-center gap-2 min-w-0">
               <span class="text-sm shrink-0">{{ item.badge }}</span>
               <span class="font-semibold truncate" style="color: var(--color-ink-900);">{{ item.label }}</span>

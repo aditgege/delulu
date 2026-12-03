@@ -20,17 +20,17 @@
 
 ### Single Matang (per porsi = 4 pcs)
 
-| Menu                    | Bakar    | Kukus    |
-|-------------------------|---------:|---------:|
-| Siomay Ayam             | Rp18.000 | Rp16.000 |
-| Siomay Kepiting         | Rp18.000 | Rp16.000 |
-| Siomay Mozzarella       | Rp18.000 | Rp16.000 |
-| Siomay Nori             | Rp18.000 | Rp16.000 |
-| Siomay Seafood          | Rp18.000 | Rp16.000 |
-| Siomay Udang            | Rp18.000 | Rp16.000 |
-| Hisitkau                | Rp18.000 | Rp16.000 |
-| Lumpia Kulit Tahu Ayam  | Rp18.000 | Rp16.000 |
-| Lumpia Kulit Tahu Udang | Rp18.000 | Rp16.000 |
+| Menu                    | Bakar    | Kukus    | Kuah Keju |
+|-------------------------|---------:|---------:|----------:|
+| Siomay Ayam             | Rp18.000 | Rp16.000 | Rp18.000  |
+| Siomay Kepiting         | Rp18.000 | Rp16.000 | Rp18.000  |
+| Siomay Mozzarella       | Rp18.000 | Rp16.000 | Rp18.000  |
+| Siomay Nori             | Rp18.000 | Rp16.000 | Rp18.000  |
+| Siomay Seafood          | Rp18.000 | Rp16.000 | Rp18.000  |
+| Siomay Udang            | Rp18.000 | Rp16.000 | Rp18.000  |
+| Hisitkau                | Rp18.000 | Rp16.000 | Rp18.000  |
+| Lumpia Kulit Tahu Ayam  | Rp18.000 | Rp16.000 | Rp18.000  |
+| Lumpia Kulit Tahu Udang | Rp18.000 | Rp16.000 | Rp18.000  |
 
 ### Addon
 
@@ -86,15 +86,16 @@ Siomay Ayam(6), Lumpia Kulit Tahu Ayam(6), Siomay Nori(6), Siomay Kepiting(6), S
 
 ## 5. Business Rules
 
-| Produk         | Pemakaian Stok         |
-| -------------- | -----------------------|
-| 1 Paket Frozen | 2 pcs per varian di BOM|
-| 1 Porsi Kukus  | 4 pcs (satu varian)    |
-| 1 Porsi Bakar  | 4 pcs (satu varian)    |
+| Produk         | Pemakaian Stok          |
+| -------------- | ----------------------- |
+| 1 Paket Frozen | 2 pcs per varian di BOM |
+| 1 Porsi Kukus  | 4 pcs (satu varian)     |
+| 1 Porsi Bakar  | 4 pcs (satu varian)     |
+| 1 Porsi Kuah Keju | 4 pcs (satu varian)  |
 
 ### Rumus Stok
 - **Frozen:** `floor(qty_on_hand / 2)` → jumlah paket bisa dibuat
-- **Kukus/Bakar:** `floor(qty_on_hand / 4)` → jumlah porsi bisa dibuat
+- **Matang (kukus/bakar/kuah keju):** `floor(qty_on_hand / 4)` → jumlah porsi bisa dibuat
 
 ---
 
@@ -103,6 +104,10 @@ Siomay Ayam(6), Lumpia Kulit Tahu Ayam(6), Siomay Nori(6), Siomay Kepiting(6), S
 ```ts
 BAKAR_PRICE = 18000   // per porsi
 KUKUS_PRICE = 16000   // per porsi
+KUAH_KEJU_PRICE = 18000 // per porsi
+HPP_BAKAR = 12000
+HPP_KUKUS = 11000
+HPP_KUAH_KEJU = 14000
 FROZEN_PRICE = 35000  // per paket
 CHILI_OIL_PRICE = 2000
 MIX_PRICE = 64000     // per mix supplier

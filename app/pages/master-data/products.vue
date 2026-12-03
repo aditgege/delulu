@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { usePackageStore } from '~/stores/packages'
+import { caraMasakOf } from '~/utils/caraMasak'
 import type { Menu, Product, ProductVariant, ProductComposition } from '~/types'
 
 definePageMeta({ title: 'Produk' })
@@ -17,6 +18,12 @@ const typeLabels: Record<string, string> = { bundle: 'Paket', single: 'Satuan', 
 const variants = ref<ProductVariant[]>([])
 const editVariantPrice = ref<Record<string, number>>({})
 const editingVariantId = ref('')
+
+const UNKNOWN_VARIANT = { bg: 'var(--color-blue-50)', fg: 'var(--color-blue-600)' }
+function variantStyle(name: string) {
+  const info = caraMasakOf(name)
+  return info ? { bg: info.bg, fg: info.fg } : UNKNOWN_VARIANT
+}
 
 const productsWithVariants = computed(() =>
   products.value
@@ -65,7 +72,8 @@ async function fetchAll() {
 async function addProduct() {
   const f = productAdd.value; if (!f.id || !f.name) return
   await $fetch('/api/products', { method: 'POST', body: f })
-  await fetchAll(); productAdd.value = { id: '', name: '', unit: 'pcs', type: 'single', basePrice: 0, hpp: 0 }
+  await fetchAll(); await pkgStore.reload()
+  productAdd.value = { id: '', name: '', unit: 'pcs', type: 'single', basePrice: 0, hpp: 0 }
 }
 
 function openEdit(p: Product) {
@@ -80,6 +88,7 @@ async function saveEdit() {
   await $fetch('/api/products', { method: 'PUT', body: { id: p.id, name: e.name, unit: p.unit, type: e.type, basePrice: e.basePrice, hpp: e.hpp } })
   p.name = e.name; p.type = e.type; p.basePrice = e.basePrice; p.hpp = e.hpp
   showEditDrawer.value = false; editingProduct.value = null
+  await pkgStore.reload()
 }
 
 function openDelete(p: Product) {
@@ -92,6 +101,7 @@ async function confirmDelete() {
   await $fetch(`/api/products/${p.id}`, { method: 'DELETE' })
   products.value = products.value.filter(x => x.id !== p.id)
   showDeleteDrawer.value = false; deletingProduct.value = null
+  await pkgStore.reload()
 }
 
 function decQty(ri: number) { if (bomForm.value[ri]?.qty > 1) bomForm.value[ri].qty-- }
@@ -207,14 +217,14 @@ onMounted(async () => { await pkgStore.ensureLoaded(); await fetchAll() })
           </div>
         </div>
 
-        <!-- Variants (bakar/kukus) — tap price to edit -->
+        <!-- Variants (matang) — tap price to edit -->
         <div v-if="p.type === 'single'" class="border-t px-4 py-2.5" style="border-color: var(--color-blue-50);">
           <div class="flex flex-wrap gap-1.5">
             <div v-for="v in variants.filter(x => x.productId === p.id)" :key="v.id"
               class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5"
-              :style="{ background: v.name === 'Bakar' ? 'var(--color-orange-50)' : 'var(--color-blue-50)' }"
+              :style="{ background: variantStyle(v.name).bg }"
             >
-              <span class="text-[10px] font-bold" :style="{ color: v.name === 'Bakar' ? '#C2410C' : '#1D4ED8' }">{{ v.name }}</span>
+              <span class="text-[10px] font-bold" :style="{ color: variantStyle(v.name).fg }">{{ v.name }}</span>
 
               <!-- Editable price -->
               <template v-if="editingVariantId === v.id">

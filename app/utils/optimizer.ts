@@ -4,6 +4,7 @@ import type {
   MixOption, MixMenuRecommendation, MixRecommendation,
 } from '~/types'
 import { PORSI_PCS } from '~/types'
+import { isCaraMasak } from '~/utils/caraMasak'
 
 // ——— Mix Paket Optimization ———
 
@@ -314,7 +315,6 @@ export function computeNeeds(
   }
 
   const grossMap = new Map<string, number>()
-  const bkVariants = new Set(['bakar', 'kukus'])
 
   for (const item of items) {
     const bom = bomMap.get(item.productId)
@@ -325,8 +325,8 @@ export function computeNeeds(
       for (const b of bom) {
         grossMap.set(b.menuId, (grossMap.get(b.menuId) || 0) + b.qty * item.qty)
       }
-    } else if (variant && bkVariants.has(variant)) {
-      // Bakar/kukus — qty is jumlahPorsi, convert to pcs
+    } else if (isCaraMasak(variant)) {
+      // Matang (bakar/kukus/kuah keju) — qty is jumlahPorsi, convert to pcs
       const pcsNeed = item.qty * PORSI_PCS
       grossMap.set(item.productId, (grossMap.get(item.productId) || 0) + pcsNeed)
     } else {

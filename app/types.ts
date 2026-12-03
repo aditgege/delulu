@@ -39,7 +39,7 @@ export interface ProductComposition {
 
 // ——— Cara Masak (keep CaraMasakId for variant identification) ———
 
-export type CaraMasakId = 'bakar' | 'kukus'
+export type CaraMasakId = 'bakar' | 'kukus' | 'kuah keju'
 
 // ——— Supplier ———
 
@@ -71,7 +71,7 @@ export interface InventoryEntry {
 
 // ——— Orders ———
 
-/** 1 porsi bakar/kukus = 4 pcs menu yang sama */
+/** 1 porsi matang (bakar/kukus/kuah keju) = 4 pcs menu yang sama */
 export const PORSI_PCS = 4
 
 export interface OrderLine {

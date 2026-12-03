@@ -440,6 +440,15 @@ describe('edge cases', () => {
     expect(totalAyam).toBeGreaterThanOrEqual(14)
   })
 
+  it('kuah keju — counted as matang, 4 pcs per porsi', () => {
+    const lines: OrderLine[] = [
+      { productId: 'siomay-nori', variant: 'kuah keju', qty: 3, unitPrice: 18000 },
+    ]
+    const needs = computeNeeds(lines, COMPOSITIONS, MENUS, INVENTORY)
+    const nori = needs.find(n => n.menuId === 'siomay-nori')!
+    expect(nori.grossNeed).toBe(3 * PORSI_PCS)
+  })
+
   it('zero orders → all netNeed = 0', () => {
     const needs = computeNeeds([], COMPOSITIONS, MENUS, INVENTORY)
     const totalNet = needs.reduce((s, n) => s + n.netNeed, 0)

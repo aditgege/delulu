@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { toPng } from 'html-to-image'
+import { caraMasakOf } from '~/utils/caraMasak'
 import type { CustomerOrder } from '~/types'
 import { MERCHANT_INFO } from '~/utils/invoice'
 
@@ -17,6 +18,7 @@ interface Props {
   getPackageById: (id: string) => { name: string; price?: number } | undefined
   getMenuName: (id: string) => string | undefined
   getHargaPorsi?: (menuId: string, caraMasak: string) => number
+  isAddon?: (productId: string) => boolean
 }
 
 const props = defineProps<Props>()
@@ -29,12 +31,11 @@ const downloadReady = ref<Blob | null>(null)
 
 // ── Computed ──
 
+const addonOf = (productId: string) => props.isAddon ? props.isAddon(productId) : productId === 'chili-oil'
+
 const packagesWithQty = computed<PackageWithQty[]>(() => {
   return props.customer.items
-    .filter(i => {
-      const v = i.variant?.toLowerCase()
-      return v !== 'bakar' && v !== 'kukus' && i.productId !== 'chili-oil'
-    })
+    .filter(i => !caraMasakOf(i.variant) && !addonOf(i.productId))
     .map(item => {
       const pkg = props.getPackageById(item.productId)
       return {
@@ -48,17 +49,14 @@ const packagesWithQty = computed<PackageWithQty[]>(() => {
     .filter(p => p.qty > 0)
 })
 
-const bakarKukusLines = computed(() => {
-  const items = props.customer.items.filter(i => {
-    const v = i.variant?.toLowerCase()
-    return v === 'bakar' || v === 'kukus'
-  })
+const matangLines = computed(() => {
+  const items = props.customer.items.filter(i => caraMasakOf(i.variant))
   return items.map(item => {
-    const cm = item.variant!.toLowerCase()
-    const harga = props.getHargaPorsi?.(item.productId, cm) ?? (cm === 'bakar' ? 18000 : 16000)
+    const cm = caraMasakOf(item.variant)!
+    const harga = item.unitPrice || props.getHargaPorsi?.(item.productId, cm.id) || cm.fallbackPrice
     return {
       menuId: item.productId,
-      caraMasak: cm as 'bakar' | 'kukus',
+      caraMasak: cm,
       name: props.getMenuName(item.productId) ?? item.productId,
       jumlahPorsi: item.qty,
       harga,
@@ -67,16 +65,27 @@ const bakarKukusLines = computed(() => {
   })
 })
 
-const chiliItem = computed(() =>
-  props.customer.items.find(i => i.productId === 'chili-oil'),
+const addonLines = computed(() =>
+  props.customer.items
+    .filter(i => addonOf(i.productId) && i.qty > 0)
+    .map(item => {
+      const pkg = props.getPackageById(item.productId)
+      const price = item.unitPrice || pkg?.price || 0
+      return {
+        id: item.productId,
+        name: pkg?.name ?? item.productId,
+        qty: item.qty,
+        price,
+        total: item.qty * price,
+      }
+    }),
 )
-const chiliCount = computed(() => chiliItem.value?.qty ?? 0)
-const chiliTotal = computed(() => chiliCount.value * (chiliItem.value?.unitPrice ?? 2000))
 
 const subtotalItems = computed(() => {
   const pkgTotal = packagesWithQty.value.reduce((s, p) => s + p.price * p.qty, 0)
-  const bkTotal = bakarKukusLines.value.reduce((s, b) => s + b.total, 0)
-  return pkgTotal + bkTotal + chiliTotal.value
+  const bkTotal = matangLines.value.reduce((s, b) => s + b.total, 0)
+  const addonTotal = addonLines.value.reduce((s, a) => s + a.total, 0)
+  return pkgTotal + bkTotal + addonTotal
 })
 
 const grandTotal = computed(() =>
@@ -84,7 +93,7 @@ const grandTotal = computed(() =>
 )
 
 const hasItems = computed(() =>
-  packagesWithQty.value.length > 0 || bakarKukusLines.value.length > 0,
+  packagesWithQty.value.length > 0 || matangLines.value.length > 0,
 )
 
 // ── Image generation ──
@@ -215,20 +224,20 @@ const itemNo = (i: number) => String(i + 1)
           <div class="text-[11px] text-right font-bold" style="color: var(--color-blue-600);">{{ rp(pkg.qty * pkg.price) }}</div>
         </div>
 
-        <div v-for="item in bakarKukusLines" :key="item.menuId + item.caraMasak" class="grid gap-0.5 px-3.5 py-2" style="grid-template-columns: 24px 1fr 36px 70px 70px; border-top: 1px solid var(--color-cream-100);">
+        <div v-for="item in matangLines" :key="item.menuId + item.caraMasak.id" class="grid gap-0.5 px-3.5 py-2" style="grid-template-columns: 24px 1fr 36px 70px 70px; border-top: 1px solid var(--color-cream-100);">
           <div class="text-[10px]" style="color: var(--color-ink-300);"></div>
-          <div class="text-[11px] font-bold" style="color: var(--color-ink-900);">{{ item.name }}<span class="inline-block ml-1 px-1.5 py-0.5 rounded-full text-[8px] font-bold align-middle" :style="{ background: item.caraMasak === 'bakar' ? '#FFF0E6' : 'var(--color-blue-50)', color: item.caraMasak === 'bakar' ? '#C2410C' : 'var(--color-blue-700)' }">{{ item.caraMasak === 'bakar' ? 'Bakar' : 'Kukus' }}</span></div>
+          <div class="text-[11px] font-bold" style="color: var(--color-ink-900);">{{ item.name }}<span class="inline-block ml-1 px-1.5 py-0.5 rounded-full text-[8px] font-bold align-middle" :style="{ background: item.caraMasak.bg, color: item.caraMasak.fg }">{{ item.caraMasak.name }}</span></div>
           <div class="text-[11px] text-center font-semibold" style="color: var(--color-ink-700);">{{ item.jumlahPorsi }}</div>
           <div class="text-[10px] text-right" style="color: var(--color-ink-500);">{{ rp(item.harga) }}</div>
           <div class="text-[11px] text-right font-bold" style="color: var(--color-blue-600);">{{ rp(item.total) }}</div>
         </div>
 
-        <div v-if="chiliCount > 0" class="grid gap-0.5 px-3.5 py-2" style="grid-template-columns: 24px 1fr 36px 70px 70px; border-top: 1px solid var(--color-cream-100); background: var(--color-cream-50);">
+        <div v-for="item in addonLines" :key="item.id" class="grid gap-0.5 px-3.5 py-2" style="grid-template-columns: 24px 1fr 36px 70px 70px; border-top: 1px solid var(--color-cream-100); background: var(--color-cream-50);">
           <div class="text-[10px]"></div>
-          <div class="text-[11px] font-semibold" style="color: #B45309;">🌶️ Extra Chili Oil</div>
-          <div class="text-[11px] text-center font-semibold" style="color: #B45309;">{{ chiliCount }}</div>
-          <div class="text-[10px] text-right" style="color: #B45309;">{{ rp(2000) }}</div>
-          <div class="text-[11px] text-right font-bold" style="color: #B45309;">{{ rp(chiliTotal) }}</div>
+          <div class="text-[11px] font-semibold" style="color: #B45309;">{{ item.name }}</div>
+          <div class="text-[11px] text-center font-semibold" style="color: #B45309;">{{ item.qty }}</div>
+          <div class="text-[10px] text-right" style="color: #B45309;">{{ rp(item.price) }}</div>
+          <div class="text-[11px] text-right font-bold" style="color: #B45309;">{{ rp(item.total) }}</div>
         </div>
 
         <div v-if="customer.shippingFee > 0" class="grid gap-0.5 px-3.5 py-2" style="grid-template-columns: 24px 1fr 36px 70px 70px; border-top: 1px solid var(--color-cream-100);">

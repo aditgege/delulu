@@ -34,6 +34,11 @@ export const usePackageStore = defineStore('packages', () => {
   }
 
   // ── Product queries ──
+  async function reload() {
+    loaded.value = false
+    await ensureLoaded()
+  }
+
   function getProductById(id: string): Product | undefined {
     return packages.value.find(p => p.id === id)
   }
@@ -105,7 +110,7 @@ export const usePackageStore = defineStore('packages', () => {
 
   return {
     packages, menus, supplierPacks, mixes, loaded, variants, compositions,
-    ensureLoaded,
+    ensureLoaded, reload,
     getProductById, getAllPackages, getVariants, getProductPrice, getCompositions,
     getMenuById, getAllMenus, getSupplierPack,
     getAllSupplierPacks, getAllMixes, getMixById,

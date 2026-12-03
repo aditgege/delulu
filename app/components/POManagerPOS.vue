@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { usePoStore } from '~/stores/po'
 import { usePackageStore } from '~/stores/packages'
+import { CARA_MASAK, caraMasakOf, isCaraMasak } from '~/utils/caraMasak'
 import type { CaraMasakId, CustomerOrder } from '~/types'
 
 const props = defineProps<{ poId: string }>()
@@ -19,7 +20,7 @@ const editingCustomerId = ref<string | null>(null)
 const name = ref('')
 const items = ref<Record<string, number>>({})
 const bkItems = ref<Record<string, number>>({}) // key: "menuId::caraMasak"
-const chiliQty = ref(0)
+const addonQty = ref<Record<string, number>>({})
 const shippingFee = ref(0)
 const discount = ref(0)
 const paid = ref(false)
@@ -31,7 +32,7 @@ function resetForm() {
   name.value = ''
   items.value = {}
   bkItems.value = {}
-  chiliQty.value = 0
+  addonQty.value = {}
   shippingFee.value = 0
   discount.value = 0
   paid.value = false
@@ -43,13 +44,13 @@ function loadCustomer(c: any) {
   name.value = c.name
   items.value = {}
   bkItems.value = {}
-  chiliQty.value = 0
+  addonQty.value = {}
   for (const item of (c.items || [])) {
-    const v = item.variant?.toLowerCase()
-    if (v === 'bakar' || v === 'kukus') {
-      bkItems.value[`${item.productId}::${v}`] = item.qty
-    } else if (item.productId === 'chili-oil') {
-      chiliQty.value = item.qty
+    const cm = caraMasakOf(item.variant)
+    if (cm) {
+      bkItems.value[`${item.productId}::${cm.id}`] = item.qty
+    } else if (isAddon(item.productId)) {
+      addonQty.value[item.productId] = item.qty
     } else {
       items.value[item.productId] = item.qty
     }
@@ -89,6 +90,15 @@ function toggleBk(menuId: string, cm: CaraMasakId) {
   }
 }
 
+function isAddon(productId: string) { return pkgStore.getProductById(productId)?.type === 'addon' }
+function getAddon(id: string) { return addonQty.value[id] || 0 }
+function incAddon(id: string) { addonQty.value[id] = getAddon(id) + 1 }
+function decAddon(id: string) {
+  const cur = getAddon(id)
+  if (cur <= 1) delete addonQty.value[id]
+  else addonQty.value[id] = cur - 1
+}
+
 // ── Totals ──
 function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
 
@@ -101,9 +111,9 @@ const totalFrozen = computed(() => {
   return t
 })
 
-const chiliMenu = computed(() => addonProducts.value[0])
-const chiliPrice = computed(() => chiliMenu.value?.basePrice || 2000)
-const totalChili = computed(() => chiliQty.value * chiliPrice.value)
+const totalAddon = computed(() =>
+  addonProducts.value.reduce((s, p) => s + getAddon(p.id) * (p.basePrice || 0), 0),
+)
 
 const totalBk = computed(() => {
   let t = 0
@@ -115,7 +125,7 @@ const totalBk = computed(() => {
   return t
 })
 
-const totalForm = computed(() => totalFrozen.value + totalBk.value + totalChili.value + shippingFee.value - discount.value)
+const totalForm = computed(() => totalFrozen.value + totalBk.value + totalAddon.value + shippingFee.value - discount.value)
 
 // ── Save ──
 async function saveCustomer() {
@@ -134,8 +144,9 @@ async function saveCustomer() {
       const price = pkgStore.getProductPrice(menuId, cm)
       unifiedItems.push({ productId: menuId, variant: cm, qty, unitPrice: price })
     }
-    if (chiliQty.value > 0) {
-      unifiedItems.push({ productId: 'chili-oil', qty: chiliQty.value, unitPrice: chiliPrice.value })
+    for (const p of addonProducts.value) {
+      const addonCount = getAddon(p.id)
+      if (addonCount > 0) unifiedItems.push({ productId: p.id, qty: addonCount, unitPrice: p.basePrice })
     }
 
     if (editingCustomerId.value) {
@@ -209,6 +220,7 @@ const emojiMap: Record<string, string> = {
   'siomay-ayam': '🥟', 'siomay-udang': '🍤', 'siomay-kepiting': '🦀',
   'siomay-seafood': '🦐', 'siomay-nori': '🌿', 'siomay-mozzarella': '🧀',
   'hisitkau': '🥢', 'lumpia-kulit-tahu-ayam': '🌯', 'lumpia-kulit-tahu-udang': '🥟',
+  'chili-oil': '🌶️',
 }
 function e(id: string) { return emojiMap[id] || '📦' }
 function mn(id: string) { return pkgStore.getMenuById(id)?.name || id }
@@ -290,59 +302,51 @@ async function confirmDelete() {
         </div>
       </div>
 
-      <!-- Bakar & Kukus -->
+      <!-- Bakar / Kukus / Kuah Keju -->
       <div class="mb-3">
-        <div class="text-xs font-bold mb-2" style="color: var(--color-ink-500);">🔥 Bakar & Kukus</div>
+        <div class="text-xs font-bold mb-2" style="color: var(--color-ink-500);">🔥 Matang · K / B / KJ</div>
         <div class="space-y-1">
           <div v-for="m in singleProducts" :key="m.id"
             class="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
-            :style="{ background: getBk(`${m.id}::bakar`) || getBk(`${m.id}::kukus`) ? 'var(--color-orange-50)' : 'transparent' }"
+            :style="{ background: CARA_MASAK.some(cm => getBk(`${m.id}::${cm.id}`)) ? 'var(--color-orange-50)' : 'transparent' }"
           >
             <span class="text-sm shrink-0">{{ e(m.id) }}</span>
             <span class="flex-1 text-xs font-semibold truncate" style="color: var(--color-ink-800);">{{ m.name }}</span>
             <div class="flex items-center gap-1">
-              <!-- Kukus button -->
-              <button @click="toggleBk(m.id, 'kukus')"
+              <button v-for="cm in CARA_MASAK" :key="cm.id" @click="toggleBk(m.id, cm.id)"
                 class="rounded-full px-2.5 py-1 text-[10px] font-bold border active:scale-90 transition-all"
-                :class="{ 'text-white border-transparent': getBk(`${m.id}::kukus`) > 0 }"
-                :style="getBk(`${m.id}::kukus`) > 0
-                  ? { background: 'var(--color-blue-500)' }
-                  : { background: 'white', borderColor: 'var(--color-blue-200)', color: 'var(--color-blue-600)' }"
-              >K{{ getBk(`${m.id}::kukus`) || '' }}</button>
-              <!-- Bakar button -->
-              <button @click="toggleBk(m.id, 'bakar')"
-                class="rounded-full px-2.5 py-1 text-[10px] font-bold border active:scale-90 transition-all"
-                :class="{ 'text-white border-transparent': getBk(`${m.id}::bakar`) > 0 }"
-                :style="getBk(`${m.id}::bakar`) > 0
-                  ? { background: '#B45309' }
-                  : { background: 'white', borderColor: 'var(--color-orange-300)', color: '#B45309' }"
-              >B{{ getBk(`${m.id}::bakar`) || '' }}</button>
+                :class="{ 'text-white border-transparent': getBk(`${m.id}::${cm.id}`) > 0 }"
+                :style="getBk(`${m.id}::${cm.id}`) > 0
+                  ? { background: cm.solid }
+                  : { background: 'white', borderColor: cm.border, color: cm.fg }"
+                :title="`${cm.name} · ${fmtRp(pkgStore.getProductPrice(m.id, cm.id))}/porsi`"
+              >{{ cm.short }}{{ getBk(`${m.id}::${cm.id}`) || '' }}</button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 🌶️ Tambahan (condiments from DB) -->
+      <!-- 🌶️ Tambahan (addon products from DB) -->
       <div v-if="addonProducts.length > 0" class="mb-3">
         <div class="text-xs font-bold mb-2" style="color: var(--color-ink-500);">🌶️ Tambahan</div>
         <div v-for="m in addonProducts" :key="m.id"
           class="flex items-center justify-between rounded-2xl border px-4 py-2.5 mb-1.5"
-          style="border-color: var(--color-orange-200); background: var(--color-orange-50);">
+          :style="{ borderColor: getAddon(m.id) > 0 ? 'var(--color-orange-300)' : 'var(--color-orange-200)', background: 'var(--color-orange-50)' }">
           <div class="flex items-center gap-2">
             <span class="text-lg">{{ e(m.id) }}</span>
             <div>
               <div class="text-sm font-semibold" style="color: var(--color-ink-800);">{{ m.name }}</div>
-              <div class="text-[10px] font-semibold" style="color: var(--color-ink-500);">{{ fmtRp(chiliPrice) }}/pc</div>
+              <div class="text-[10px] font-semibold" style="color: var(--color-ink-500);">{{ fmtRp(m.basePrice || 0) }}/{{ m.unit || 'pc' }}</div>
             </div>
           </div>
           <div class="flex items-center gap-1">
-            <button @click="chiliQty = Math.max(0, chiliQty - 1)"
+            <button @click="decAddon(m.id)"
               class="flex h-8 w-8 items-center justify-center rounded-xl border-2 text-base font-bold active:scale-90 disabled:opacity-30"
-              :disabled="chiliQty <= 0"
+              :disabled="getAddon(m.id) <= 0"
               style="border-color: var(--color-orange-300); color: #B45309; background: white;"
             >−</button>
-            <span class="flex h-8 w-10 items-center justify-center font-display text-base font-bold" style="color: var(--color-ink-900);">{{ chiliQty }}</span>
-            <button @click="chiliQty++"
+            <span class="flex h-8 w-10 items-center justify-center font-display text-base font-bold" style="color: var(--color-ink-900);">{{ getAddon(m.id) }}</span>
+            <button @click="incAddon(m.id)"
               class="flex h-8 w-8 items-center justify-center rounded-xl text-base font-bold text-white active:scale-90 disabled:opacity-30"
               :disabled="saving"
               style="background: #B45309; border: 2px solid #B45309;"
@@ -473,18 +477,19 @@ async function confirmDelete() {
           </div>
         </div>
         <div class="flex flex-wrap gap-1 mt-1">
-          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && i.productId !== 'chili-oil' && i.variant !== 'Bakar' && i.variant !== 'Kukus')" :key="item.productId"
+          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && !isAddon(i.productId) && !isCaraMasak(i.variant))" :key="item.productId"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
             style="background: var(--color-blue-50); color: var(--color-blue-600);"
           >{{ e(item.productId) }}{{ item.qty }}</span>
-          <span v-for="item in (c.items || []).filter((i: any) => { const v = i.variant?.toLowerCase(); return v === 'bakar' || v === 'kukus' })" :key="item.productId + item.variant"
+          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && isCaraMasak(i.variant))" :key="item.productId + item.variant"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-            :style="{ background: item.variant?.toLowerCase() === 'bakar' ? 'var(--color-orange-50)' : 'var(--color-blue-50)', color: item.variant?.toLowerCase() === 'bakar' ? '#B45309' : 'var(--color-blue-600)' }"
-          >{{ mn(item.productId) }} {{ item.variant?.toLowerCase() === 'bakar' ? 'B' : 'K' }}×{{ item.qty }}</span>
-          <span v-for="item in (c.items || []).filter((i: any) => i.productId === 'chili-oil' && i.qty > 0)" :key="item.productId"
+            :style="{ background: caraMasakOf(item.variant)?.bg, color: caraMasakOf(item.variant)?.fg }"
+          >{{ mn(item.productId) }} {{ caraMasakOf(item.variant)?.short }}×{{ item.qty }}</span>
+          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && isAddon(i.productId))" :key="item.productId"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
             style="background: var(--color-orange-50); color: #B45309;"
-          >🌶️{{ item.qty }}</span>
+            :title="pn(item.productId)"
+          >{{ e(item.productId) }}{{ item.qty }}</span>
         </div>
         <div v-if="c.shippingFee > 0" class="text-[10px] font-semibold mt-0.5" style="color: var(--color-ink-400);">🚚 {{ fmtRp(c.shippingFee) }}</div>
         <div v-if="c.discount > 0" class="text-[10px] font-semibold" style="color: #B91C1C;">🏷️ Diskon Rp{{ (c.discount || 0).toLocaleString('id-ID') }}</div>
@@ -502,6 +507,7 @@ async function confirmDelete() {
             :get-package-by-id="getPackageById"
             :get-menu-name="getMenuName"
             :get-harga-porsi="getHargaPorsi"
+            :is-addon="isAddon"
           />
         </div>
       </template>

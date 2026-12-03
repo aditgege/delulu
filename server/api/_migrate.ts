@@ -6,6 +6,8 @@ const MIX_PRICE = 64000
 const HPP_FROZEN = 26000
 const HPP_KUKUS = 11000
 const HPP_BAKAR = 12000
+const KUAH_KEJU_PRICE = 18000
+const HPP_KUAH_KEJU = 14000
 const HPP_CHILI = 2000
 
 export default defineEventHandler(async (event) => {
@@ -37,6 +39,15 @@ export default defineEventHandler(async (event) => {
   await sql`CREATE TABLE IF NOT EXISTS supplier_mixes (id TEXT PRIMARY KEY, name TEXT NOT NULL, price INTEGER NOT NULL)`
   await sql`CREATE TABLE IF NOT EXISTS mix_contents (mix_id TEXT NOT NULL REFERENCES supplier_mixes(id) ON DELETE CASCADE, menu_id TEXT NOT NULL REFERENCES menus(id), qty INTEGER NOT NULL DEFAULT 6, PRIMARY KEY (mix_id, menu_id))`
   await sql`CREATE TABLE IF NOT EXISTS order_items (id SERIAL PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES order_customers(id) ON DELETE CASCADE, product_id TEXT NOT NULL REFERENCES products(id), variant TEXT, qty INTEGER NOT NULL DEFAULT 1, unit_price INTEGER NOT NULL DEFAULT 0)`
+
+  // ── BACKFILL: variants added after the initial seed ──
+  // Runs before the seeded-guard so existing databases pick up new variants.
+  const singles = await sql`SELECT id FROM products WHERE type = 'single'`
+  for (const { id } of singles) {
+    await sql`INSERT INTO product_variants (id, product_id, name, price, hpp)
+      VALUES (${id + '-kuah-keju'}, ${id}, 'Kuah Keju', ${KUAH_KEJU_PRICE}, ${HPP_KUAH_KEJU})
+      ON CONFLICT (id) DO NOTHING`
+  }
 
   // ── CHECK ALREADY SEEDED ──
   const [{ count }] = await sql`SELECT COUNT(*)::int as count FROM menus`
@@ -81,18 +92,18 @@ export default defineEventHandler(async (event) => {
 
   // ── SEED: variants ──
   const variantData: Array<[string, string, number, number]> = [
-    ['siomay-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['siomay-kepiting', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-kepiting', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['siomay-mozzarella', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-mozzarella', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['siomay-nori', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-nori', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['siomay-seafood', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-seafood', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['siomay-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['hisitkau', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['hisitkau', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['lumpia-kulit-tahu-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
-    ['lumpia-kulit-tahu-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS],
+    ['siomay-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-ayam', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['siomay-kepiting', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-kepiting', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-kepiting', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['siomay-mozzarella', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-mozzarella', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-mozzarella', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['siomay-nori', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-nori', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-nori', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['siomay-seafood', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-seafood', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-seafood', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['siomay-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-udang', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['hisitkau', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['hisitkau', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['hisitkau', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['lumpia-kulit-tahu-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['lumpia-kulit-tahu-ayam', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
+    ['lumpia-kulit-tahu-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['lumpia-kulit-tahu-udang', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
   ]
   for (const [pid, name, price, hpp] of variantData) {
-    await sql`INSERT INTO product_variants (id, product_id, name, price, hpp) VALUES (${pid + '-' + name.toLowerCase()}, ${pid}, ${name}, ${price}, ${hpp}) ON CONFLICT (id) DO NOTHING`
+    await sql`INSERT INTO product_variants (id, product_id, name, price, hpp) VALUES (${pid + '-' + name.toLowerCase().replace(/\s+/g, '-')}, ${pid}, ${name}, ${price}, ${hpp}) ON CONFLICT (id) DO NOTHING`
   }
 
   // ── SEED: compositions ──
