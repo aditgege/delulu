@@ -13,6 +13,9 @@ node_modules
 logs
 *.log
 
+# Database backups (contain customer PII)
+backups/
+
 # Misc
 .DS_Store
 .fleet
