@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { usePackageStore } from '~/stores/packages'
-import type { PurchaseOrder, CustomerOrder } from '~/types'
+import type { PurchaseOrder, CustomerOrder, OrderLine } from '~/types'
 
 function nextId(): string {
   return `po_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
@@ -98,8 +98,8 @@ export const usePoStore = defineStore('po', () => {
     const pkgStore = usePackageStore()
     const price = unitPrice ?? pkgStore.getProductPrice(productId)
 
-    let newItems = [...customer.items]
-    const idx = newItems.findIndex(i => i.productId === productId)
+    const newItems = [...customer.items]
+    const idx = newItems.findIndex(i => i.productId === productId && !i.variant)
     if (idx >= 0) {
       if (validQty > 0) {
         newItems[idx] = { productId, qty: validQty, unitPrice: price }
@@ -110,18 +110,17 @@ export const usePoStore = defineStore('po', () => {
       newItems.push({ productId, qty: validQty, unitPrice: price })
     }
 
+    await setCustomerItems(poId, customerId, newItems)
+  }
+
+  async function setCustomerItems(poId: string, customerId: string, items: OrderLine[]) {
     await $fetch(`/api/orders/${poId}/customers/${customerId}/items`, {
       method: 'PUT',
-      body: { items: newItems },
+      body: { items },
     })
 
-    orders.value = orders.value.map(o =>
-      o.id === poId
-        ? { ...o, customers: o.customers.map(c =>
-            c.id === customerId ? { ...c, items: newItems } : c
-          )}
-        : o,
-    )
+    const customer = getOrderById(poId)?.customers.find(c => c.id === customerId)
+    if (customer) customer.items = items
   }
 
   async function setShippingFee(poId: string, customerId: string, shippingFee: number) {
@@ -238,7 +237,7 @@ export const usePoStore = defineStore('po', () => {
     getActiveOrders, getOrderById,
     createOrder, closeOrder, deleteOrder,
     addCustomer, removeCustomer,
-    setCustomerItem, setShippingFee, togglePaid, toggleShipped,
+    setCustomerItem, setCustomerItems, setShippingFee, togglePaid, toggleShipped,
     setDiscount,
     customerTotal, orderTotal,
     getClosedOrders, totalRevenue, totalCustomers, totalPackagesSold,

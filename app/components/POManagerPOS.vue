@@ -2,7 +2,7 @@
 import { usePoStore } from '~/stores/po'
 import { usePackageStore } from '~/stores/packages'
 import { CARA_MASAK, caraMasakOf, isCaraMasak } from '~/utils/caraMasak'
-import type { CaraMasakId, CustomerOrder } from '~/types'
+import type { CaraMasakId, CustomerOrder, OrderLine } from '~/types'
 
 const props = defineProps<{ poId: string }>()
 
@@ -39,7 +39,7 @@ function resetForm() {
   shipped.value = false
 }
 
-function loadCustomer(c: any) {
+function loadCustomer(c: CustomerOrder) {
   editingCustomerId.value = c.id
   name.value = c.name
   items.value = {}
@@ -81,13 +81,8 @@ function decBk(menuId: string, cm: CaraMasakId) {
   else bkItems.value[key] = cur - 1
 }
 
-function toggleBk(menuId: string, cm: CaraMasakId) {
-  const key = `${menuId}::${cm}`
-  if (bkItems.value[key]) {
-    delete bkItems.value[key]
-  } else {
-    bkItems.value[key] = 1
-  }
+function selectedMethods(menuId: string) {
+  return CARA_MASAK.filter(cm => getBk(`${menuId}::${cm.id}`) > 0)
 }
 
 function isAddon(productId: string) { return pkgStore.getProductById(productId)?.type === 'addon' }
@@ -102,83 +97,44 @@ function decAddon(id: string) {
 // ── Totals ──
 function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
 
-const totalFrozen = computed(() => {
-  let t = 0
-  for (const pkg of bundleProducts.value) {
-    const qty = items.value[pkg.id] || 0
-    t += qty * (pkg.basePrice || 0)
+const formItems = computed(() => {
+  const lines: OrderLine[] = []
+  for (const p of bundleProducts.value) {
+    const qty = getQty(p.id)
+    if (qty > 0) lines.push({ productId: p.id, qty, unitPrice: p.basePrice })
   }
-  return t
-})
-
-const totalAddon = computed(() =>
-  addonProducts.value.reduce((s, p) => s + getAddon(p.id) * (p.basePrice || 0), 0),
-)
-
-const totalBk = computed(() => {
-  let t = 0
   for (const [key, qty] of Object.entries(bkItems.value)) {
-    const [menuId, cm] = key.split('::') as [string, CaraMasakId]
-    const harga = pkgStore.getProductPrice(menuId, cm)
-    t += qty * harga
+    const [productId, variant] = key.split('::')
+    if (!productId || !variant || qty <= 0) continue
+    lines.push({ productId, variant, qty, unitPrice: pkgStore.getProductPrice(productId, variant) })
   }
-  return t
+  for (const p of addonProducts.value) {
+    const qty = getAddon(p.id)
+    if (qty > 0) lines.push({ productId: p.id, qty, unitPrice: p.basePrice })
+  }
+  return lines
 })
 
-const totalForm = computed(() => totalFrozen.value + totalBk.value + totalAddon.value + shippingFee.value - discount.value)
+const totalForm = computed(() => {
+  const subtotal = formItems.value.reduce((sum, item) => sum + item.qty * item.unitPrice, 0)
+  return Math.max(0, subtotal + (shippingFee.value || 0) - (discount.value || 0))
+})
 
 // ── Save ──
 async function saveCustomer() {
   if (!name.value.trim() || !po.value || saving.value) return
   saving.value = true
   try {
-    // Build unified items list
-    const unifiedItems: Array<{ productId: string; variant?: string; qty: number; unitPrice: number }> = []
-    for (const p of bundleProducts.value) {
-      const qty = items.value[p.id] || 0
-      if (qty > 0) unifiedItems.push({ productId: p.id, qty, unitPrice: p.basePrice })
-    }
-    for (const [key, qty] of Object.entries(bkItems.value)) {
-      if (qty <= 0) continue
-      const [menuId, cm] = key.split('::') as [string, string]
-      const price = pkgStore.getProductPrice(menuId, cm)
-      unifiedItems.push({ productId: menuId, variant: cm, qty, unitPrice: price })
-    }
-    for (const p of addonProducts.value) {
-      const addonCount = getAddon(p.id)
-      if (addonCount > 0) unifiedItems.push({ productId: p.id, qty: addonCount, unitPrice: p.basePrice })
-    }
+    const customer = editingCustomerId.value
+      ? po.value.customers.find(c => c.id === editingCustomerId.value)
+      : await poStore.addCustomer(props.poId, name.value.trim())
+    if (!customer) return
 
-    if (editingCustomerId.value) {
-      // Update existing
-      await $fetch(`/api/orders/${props.poId}/customers/${editingCustomerId.value}/items`, {
-        method: 'PUT', body: { items: unifiedItems },
-      })
-      if (shippingFee.value !== (po.value.customers.find(c => c.id === editingCustomerId.value)?.shippingFee || 0)) {
-        await poStore.setShippingFee(props.poId, editingCustomerId.value, shippingFee.value)
-      }
-      if (discount.value !== (po.value.customers.find(c => c.id === editingCustomerId.value)?.discount || 0)) {
-        await poStore.setDiscount(props.poId, editingCustomerId.value, discount.value)
-      }
-      const cust = po.value.customers.find(c => c.id === editingCustomerId.value)
-      if (cust) {
-        if (paid.value !== cust.paid) await poStore.togglePaid(props.poId, editingCustomerId.value)
-        if (shipped.value !== cust.shipped) await poStore.toggleShipped(props.poId, editingCustomerId.value)
-        cust.items = unifiedItems
-      }
-    } else {
-      // Create new
-      const customer = await poStore.addCustomer(props.poId, name.value.trim())
-      if (!customer) return
-      await $fetch(`/api/orders/${props.poId}/customers/${customer.id}/items`, {
-        method: 'PUT', body: { items: unifiedItems },
-      })
-      customer.items = unifiedItems
-      if (shippingFee.value > 0) await poStore.setShippingFee(props.poId, customer.id, shippingFee.value)
-      if (discount.value > 0) await poStore.setDiscount(props.poId, customer.id, discount.value)
-      if (paid.value) await poStore.togglePaid(props.poId, customer.id)
-      if (shipped.value) await poStore.toggleShipped(props.poId, customer.id)
-    }
+    await poStore.setCustomerItems(props.poId, customer.id, formItems.value)
+    if (shippingFee.value !== customer.shippingFee) await poStore.setShippingFee(props.poId, customer.id, shippingFee.value)
+    if (discount.value !== customer.discount) await poStore.setDiscount(props.poId, customer.id, discount.value)
+    if (paid.value !== customer.paid) await poStore.togglePaid(props.poId, customer.id)
+    if (shipped.value !== customer.shipped) await poStore.toggleShipped(props.poId, customer.id)
     resetForm()
   } finally { saving.value = false }
 }
@@ -304,23 +260,48 @@ async function confirmDelete() {
 
       <!-- Bakar / Kukus / Kuah Keju -->
       <div class="mb-3">
-        <div class="text-xs font-bold mb-2" style="color: var(--color-ink-500);">🔥 Matang · K / B / KJ</div>
+        <div class="text-xs font-bold mb-1 text-ink-700">🔥 Matang</div>
+        <div class="text-[11px] mb-2 text-ink-500">K = Kukus · B = Bakar · KJ = Kuah Keju</div>
         <div class="space-y-1">
           <div v-for="m in singleProducts" :key="m.id"
-            class="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
-            :style="{ background: CARA_MASAK.some(cm => getBk(`${m.id}::${cm.id}`)) ? 'var(--color-orange-50)' : 'transparent' }"
+            class="rounded-xl px-2 py-1.5"
+            :class="{ 'bg-orange-50': selectedMethods(m.id).length }"
           >
-            <span class="text-sm shrink-0">{{ e(m.id) }}</span>
-            <span class="flex-1 text-xs font-semibold truncate" style="color: var(--color-ink-800);">{{ m.name }}</span>
-            <div class="flex items-center gap-1">
-              <button v-for="cm in CARA_MASAK" :key="cm.id" @click="toggleBk(m.id, cm.id)"
-                class="rounded-full px-2.5 py-1 text-[10px] font-bold border active:scale-90 transition-all"
-                :class="{ 'text-white border-transparent': getBk(`${m.id}::${cm.id}`) > 0 }"
+            <div class="flex items-center gap-1.5">
+              <span class="text-sm shrink-0">{{ e(m.id) }}</span>
+              <span class="flex-1 min-w-0 text-xs font-semibold text-ink-900">{{ m.name }}</span>
+              <button v-for="cm in CARA_MASAK" :key="cm.id" @click="incBk(m.id, cm.id)"
+                class="h-9 min-w-9 rounded-xl px-1.5 text-xs font-bold border active:scale-90 disabled:opacity-50"
+                :disabled="saving"
                 :style="getBk(`${m.id}::${cm.id}`) > 0
-                  ? { background: cm.solid }
+                  ? { background: cm.solid, borderColor: cm.solid, color: 'white' }
                   : { background: 'white', borderColor: cm.border, color: cm.fg }"
+                :aria-label="`Tambah 1 porsi ${m.name} ${cm.name}`"
                 :title="`${cm.name} · ${fmtRp(pkgStore.getProductPrice(m.id, cm.id))}/porsi`"
-              >{{ cm.short }}{{ getBk(`${m.id}::${cm.id}`) || '' }}</button>
+              >+{{ cm.short }}</button>
+            </div>
+            <div v-for="cm in selectedMethods(m.id)" :key="cm.id"
+              class="mt-1.5 flex items-center gap-1.5 rounded-xl bg-white p-1.5 pl-3"
+            >
+              <div class="flex-1 text-xs font-bold" :style="{ color: cm.fg }">
+                {{ cm.name }}
+                <div class="text-[11px] font-semibold text-ink-500">
+                  {{ fmtRp(getBk(`${m.id}::${cm.id}`) * pkgStore.getProductPrice(m.id, cm.id)) }}
+                </div>
+              </div>
+              <button @click="decBk(m.id, cm.id)" :disabled="saving"
+                :aria-label="`Kurangi ${m.name} ${cm.name}`"
+                class="size-9 rounded-xl border-2 text-lg font-bold active:scale-90 disabled:opacity-50"
+                :style="{ borderColor: cm.border, color: cm.fg }"
+              >−</button>
+              <span class="min-w-12 text-center text-xs font-bold tabular-nums text-ink-900">
+                {{ getBk(`${m.id}::${cm.id}`) }} porsi
+              </span>
+              <button @click="incBk(m.id, cm.id)" :disabled="saving"
+                :aria-label="`Tambah ${m.name} ${cm.name}`"
+                class="size-9 rounded-xl text-lg font-bold text-white active:scale-90 disabled:opacity-50"
+                :style="{ background: cm.solid }"
+              >+</button>
             </div>
           </div>
         </div>
@@ -342,7 +323,7 @@ async function confirmDelete() {
           <div class="flex items-center gap-1">
             <button @click="decAddon(m.id)"
               class="flex h-8 w-8 items-center justify-center rounded-xl border-2 text-base font-bold active:scale-90 disabled:opacity-30"
-              :disabled="getAddon(m.id) <= 0"
+              :disabled="getAddon(m.id) <= 0 || saving"
               style="border-color: var(--color-orange-300); color: #B45309; background: white;"
             >−</button>
             <span class="flex h-8 w-10 items-center justify-center font-display text-base font-bold" style="color: var(--color-ink-900);">{{ getAddon(m.id) }}</span>
