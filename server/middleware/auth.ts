@@ -7,9 +7,7 @@ export default defineEventHandler(async (event) => {
   // Skip auth-check and auth endpoints themselves
   if (
     path === '/api/auth-check' ||
-    path === '/api/auth' ||
-    path === '/api/_migrate' ||
-    path.startsWith('/api/_')
+    path === '/api/auth'
   ) return
 
   const cookie = getCookie(event, 'delulul_auth')

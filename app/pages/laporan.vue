@@ -17,15 +17,15 @@ onMounted(async () => {
 })
 
 // ── Compute HPP from per-product data ──
-function getHpp(productId: string, variant?: string): number {
-  return pkgStore.getProductHpp(productId, variant)
+function copyReport(text: string) {
+  return navigator.clipboard?.writeText(text)
 }
 
 function calcModal(po: PurchaseOrder): number {
   let total = 0
   for (const c of po.customers) {
     for (const item of c.items) {
-      total += getHpp(item.productId, item.variant) * item.qty
+      total += pkgStore.orderItemHpp(item) * item.qty
     }
   }
   return total
@@ -303,7 +303,7 @@ function downloadImage() {
 
     <!-- Share buttons -->
     <div class="flex gap-2">
-      <button @click="navigator.clipboard?.writeText(
+      <button @click="copyReport(
         `📊 *Laporan Keuangan Delulu*\n` +
         `Revenue: ${fmtRp(totals.revenue)}\n` +
         `Modal: ${fmtRp(totals.modal)}\n` +

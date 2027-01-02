@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import type { Menu, SupplierPack, SupplierMix, Product, ProductVariant, ProductComposition } from '~/types'
+import { computed, ref } from 'vue'
+import { caraMasakOf, styleMethod } from '~/utils/caraMasak'
+import type { CookingMethod, OrderLine, Menu, SupplierPack, SupplierMix, Product, ProductVariant, ProductComposition } from '~/types'
 
 export const usePackageStore = defineStore('packages', () => {
   const packages = ref<Product[]>([])
@@ -9,11 +10,14 @@ export const usePackageStore = defineStore('packages', () => {
   const mixes = ref<SupplierMix[]>([])
   const variants = ref<ProductVariant[]>([])
   const compositions = ref<ProductComposition[]>([])
+  const methods = ref<CookingMethod[]>([])
+  const cookingMethods = computed(() => methods.value.map(styleMethod))
+  const activeMethods = computed(() => cookingMethods.value.filter(m => m.active))
   const loaded = ref(false)
 
   async function ensureLoaded() {
     if (loaded.value) return
-    await $fetch('/api/_migrate', { method: 'GET' }).catch(() => {})
+    await $fetch('/api/_migrate', { method: 'GET' })
 
     const raw = await Promise.all([
       $fetch<any[]>('/api/products'),
@@ -22,14 +26,16 @@ export const usePackageStore = defineStore('packages', () => {
       $fetch<any[]>('/api/mixes'),
       $fetch<any[]>('/api/product-variants'),
       $fetch<any[]>('/api/product-compositions'),
+      $fetch<CookingMethod[]>('/api/cara-masak'),
     ])
 
     packages.value = raw[0].map((p: any) => ({ id: p.id, name: p.name, unit: p.unit, type: p.type, basePrice: p.base_price, hpp: p.hpp }))
     menus.value = raw[1].map((m: any) => ({ id: m.id, name: m.name, unit: m.unit, category: m.category, basePrice: m.base_price }))
     supplierPacks.value = raw[2].map((p: any) => ({ menuId: p.menu_id, label: p.label, sizePcs: p.size_pcs, price: p.price }))
     mixes.value = raw[3]
-    variants.value = raw[4].map((v: any) => ({ id: v.id, productId: v.product_id, name: v.name, price: v.price, hpp: v.hpp }))
+    variants.value = raw[4].map((v: any) => ({ id: v.id, productId: v.product_id, name: v.name, price: v.price, hpp: v.hpp, legacyHpp: v.legacy_hpp }))
     compositions.value = raw[5].map((c: any) => ({ productId: c.product_id, menuId: c.menu_id, qty: c.qty }))
+    methods.value = raw[6]
     loaded.value = true
   }
 
@@ -51,20 +57,27 @@ export const usePackageStore = defineStore('packages', () => {
     return variants.value.filter(v => v.productId === productId)
   }
 
+  function variantOf(productId: string, variant: string) {
+    return variants.value.find(v => v.productId === productId && v.name.toLowerCase() === variant.toLowerCase())
+  }
+
+  function methodOf(variant?: string | null) {
+    return caraMasakOf(variant, methods.value)
+  }
+
   function getProductPrice(productId: string, variant?: string): number {
-    if (variant) {
-      const v = variants.value.find(v => v.productId === productId && v.name.toLowerCase() === variant.toLowerCase())
-      if (v) return v.price
-    }
-    return getProductById(productId)?.basePrice ?? 0
+    const base = getProductById(productId)?.basePrice ?? 0
+    return variant ? variantOf(productId, variant)?.price ?? methodOf(variant)?.price ?? base : base
   }
 
   function getProductHpp(productId: string, variant?: string): number {
-    if (variant) {
-      const v = variants.value.find(v => v.productId === productId && v.name.toLowerCase() === variant.toLowerCase())
-      if (v && v.hpp) return v.hpp
-    }
-    return getProductById(productId)?.hpp ?? 0
+    const base = getProductById(productId)?.hpp ?? 0
+    return variant ? variantOf(productId, variant)?.hpp ?? methodOf(variant)?.hpp ?? base : base
+  }
+
+  function orderItemHpp(line: OrderLine): number {
+    const variant = line.variant && variantOf(line.productId, line.variant)
+    return line.unitHpp ?? (variant ? variant.legacyHpp : undefined) ?? getProductHpp(line.productId, line.variant)
   }
 
   function getCompositions(productId: string): ProductComposition[] {
@@ -97,23 +110,22 @@ export const usePackageStore = defineStore('packages', () => {
     return mixes.value.find(m => m.id === id)
   }
 
-  function getMenuCaraMasak(menuId: string, caraMasakId?: string): { menuId: string; caraMasakId: string; hargaPorsi: number } | undefined {
-    if (!caraMasakId) return undefined
-    const product = getProductById(menuId)
-    if (!product) return undefined
-    // Look up variant price
-    const v = getVariants(menuId).find(v => v.name.toLowerCase() === caraMasakId.toLowerCase())
-    if (v) return { menuId, caraMasakId, hargaPorsi: v.price }
-    // Fallback
-    return { menuId, caraMasakId, hargaPorsi: product.basePrice }
+  async function saveMethod(data: Pick<CookingMethod, 'name' | 'short' | 'price' | 'hpp'>
+    | Pick<CookingMethod, 'id' | 'price' | 'hpp'> | Pick<CookingMethod, 'id' | 'active'>) {
+    if ('id' in data) {
+      await $fetch('/api/cara-masak', { method: 'PUT', body: data })
+    } else {
+      await $fetch('/api/cara-masak', { method: 'POST', body: data })
+    }
+    await reload()
   }
 
   return {
-    packages, menus, supplierPacks, mixes, loaded, variants, compositions,
+    packages, menus, supplierPacks, mixes, loaded, variants, compositions, methods,
     ensureLoaded, reload,
     getProductById, getAllPackages, getVariants, getProductPrice, getCompositions,
     getMenuById, getAllMenus, getSupplierPack,
     getAllSupplierPacks, getAllMixes, getMixById,
-    getMenuCaraMasak, getProductHpp,
+    cookingMethods, activeMethods, methodOf, saveMethod, getProductHpp, orderItemHpp,
   }
 })

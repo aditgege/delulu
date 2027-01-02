@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { usePackageStore } from '~/stores/packages'
-import { caraMasakOf } from '~/utils/caraMasak'
-import type { Menu, Product, ProductVariant, ProductComposition } from '~/types'
+import type { Menu, Product, ProductType, ProductVariant, ProductComposition } from '~/types'
 
 definePageMeta({ title: 'Produk' })
 
@@ -21,7 +20,7 @@ const editingVariantId = ref('')
 
 const UNKNOWN_VARIANT = { bg: 'var(--color-blue-50)', fg: 'var(--color-blue-600)' }
 function variantStyle(name: string) {
-  const info = caraMasakOf(name)
+  const info = pkgStore.methodOf(name)
   return info ? { bg: info.bg, fg: info.fg } : UNKNOWN_VARIANT
 }
 
@@ -37,7 +36,7 @@ const productsWithVariants = computed(() =>
 // ── Edit Product Drawer ──
 const showEditDrawer = ref(false)
 const editingProduct = ref<Product | null>(null)
-const editForm = ref({ name: '', type: '', basePrice: 0, hpp: 0 })
+const editForm = ref({ name: '', type: 'single' as ProductType, basePrice: 0, hpp: 0 })
 
 // ── Delete Confirmation ──
 const showDeleteDrawer = ref(false)
@@ -72,7 +71,7 @@ async function fetchAll() {
 async function addProduct() {
   const f = productAdd.value; if (!f.id || !f.name) return
   await $fetch('/api/products', { method: 'POST', body: f })
-  await fetchAll(); await pkgStore.reload()
+  await pkgStore.reload(); await fetchAll()
   productAdd.value = { id: '', name: '', unit: 'pcs', type: 'single', basePrice: 0, hpp: 0 }
 }
 
@@ -104,7 +103,10 @@ async function confirmDelete() {
   await pkgStore.reload()
 }
 
-function decQty(ri: number) { if (bomForm.value[ri]?.qty > 1) bomForm.value[ri].qty-- }
+function decQty(ri: number) {
+  const row = bomForm.value[ri]
+  if (row && row.qty > 1) row.qty--
+}
 function incQty(ri: number) { if (bomForm.value[ri]) bomForm.value[ri].qty++ }
 
 // ── Variant price ──
@@ -114,6 +116,7 @@ async function saveVariantPrice(id: string) {
   await $fetch('/api/product-variants', { method: 'PUT', body: { id, price } })
   const v = variants.value.find(v => v.id === id)
   if (v) v.price = price
+  await pkgStore.reload()
 }
 
 // ── BOM Drawer ──
@@ -224,7 +227,7 @@ onMounted(async () => { await pkgStore.ensureLoaded(); await fetchAll() })
               class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5"
               :style="{ background: variantStyle(v.name).bg }"
             >
-              <span class="text-[10px] font-bold" :style="{ color: variantStyle(v.name).fg }">{{ v.name }}</span>
+              <span class="text-[10px] font-bold" :style="{ color: variantStyle(v.name).fg }">{{ v.name }}{{ pkgStore.methodOf(v.name)?.active === false ? ' · Nonaktif' : '' }}</span>
 
               <!-- Editable price -->
               <template v-if="editingVariantId === v.id">

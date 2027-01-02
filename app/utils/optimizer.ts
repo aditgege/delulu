@@ -1,5 +1,5 @@
 import type {
-  OrderLine, Product, ProductComposition, Menu, InventoryEntry, SupplierPack, SupplierMix,
+  CookingMethod, OrderLine, Product, ProductComposition, Menu, InventoryEntry, SupplierPack, SupplierMix,
   MenuNeed, PackOption, MenuRecommendation, PurchaseRecommendation,
   MixOption, MixMenuRecommendation, MixRecommendation,
 } from '~/types'
@@ -303,6 +303,7 @@ export function computeNeeds(
   compositions: ProductComposition[],
   menus: Menu[],
   inventory: InventoryEntry[],
+  methods?: readonly CookingMethod[],
 ): MenuNeed[] {
   const invMap = new Map(inventory.map(i => [i.menuId, i.qtyOnHand]))
   const menuMap = new Map(menus.map(s => [s.id, s]))
@@ -325,8 +326,8 @@ export function computeNeeds(
       for (const b of bom) {
         grossMap.set(b.menuId, (grossMap.get(b.menuId) || 0) + b.qty * item.qty)
       }
-    } else if (isCaraMasak(variant)) {
-      // Matang (bakar/kukus/kuah keju) — qty is jumlahPorsi, convert to pcs
+    } else if (isCaraMasak(variant, methods)) {
+      // Matang — qty is jumlahPorsi, convert to pcs
       const pcsNeed = item.qty * PORSI_PCS
       grossMap.set(item.productId, (grossMap.get(item.productId) || 0) + pcsNeed)
     } else {
@@ -355,8 +356,9 @@ export function computeFullRecommendation(
   inventory: InventoryEntry[],
   supplierPacks: SupplierPack[],
   mixes: SupplierMix[],
+  methods?: readonly CookingMethod[],
 ): PurchaseRecommendation {
-  const needs = computeNeeds(items, allCompositions, menus, inventory)
+  const needs = computeNeeds(items, allCompositions, menus, inventory, methods)
 
   const mixCoveredMenus = new Set<string>()
   for (const mix of mixes) {

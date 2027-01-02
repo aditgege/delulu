@@ -1,67 +1,32 @@
-import type { CaraMasakId } from '~/types'
+import type { CookingMethod } from '../types'
 
-/**
- * Single source of truth for cooked (matang) variants.
- * `name` must match product_variants.name in the DB — prices are looked up by it.
- */
-export interface CaraMasakInfo {
-  id: CaraMasakId
-  name: string
-  short: string
-  emoji: string
-  bg: string
-  fg: string
-  border: string
-  solid: string
-  fallbackPrice: number
-}
-
-export const CARA_MASAK: readonly CaraMasakInfo[] = [
-  {
-    id: 'kukus',
-    name: 'Kukus',
-    short: 'K',
-    emoji: '💨',
-    bg: 'var(--color-blue-50)',
-    fg: 'var(--color-blue-600)',
-    border: 'var(--color-blue-200)',
-    solid: 'var(--color-blue-500)',
-    fallbackPrice: 16000,
-  },
-  {
-    id: 'bakar',
-    name: 'Bakar',
-    short: 'B',
-    emoji: '🔥',
-    bg: 'var(--color-orange-50)',
-    fg: '#B45309',
-    border: 'var(--color-orange-300)',
-    solid: '#B45309',
-    fallbackPrice: 18000,
-  },
-  {
-    id: 'kuah keju',
-    name: 'Kuah Keju',
-    short: 'KJ',
-    emoji: '🧀',
-    bg: '#FEF9C3',
-    fg: '#A16207',
-    border: '#FDE68A',
-    solid: '#CA8A04',
-    fallbackPrice: 18000,
-  },
+// Identitas varian tersimpan sebagai nama huruf kecil, termasuk pada PO terdahulu.
+export const DEFAULT_METHODS: readonly CookingMethod[] = [
+  { id: 'kukus', name: 'Kukus', short: 'K', price: 16000, hpp: 11000, active: true },
+  { id: 'bakar', name: 'Bakar', short: 'B', price: 18000, hpp: 12000, active: true },
+  { id: 'goreng', name: 'Goreng', short: 'G', price: 17000, hpp: 12000, active: true },
+  { id: 'kuah keju', name: 'Kuah Keju', short: 'KJ', price: 18000, hpp: 14000, active: true },
 ]
 
-export function caraMasakOf(variant?: string | null): CaraMasakInfo | undefined {
-  if (!variant) return undefined
-  const lower = variant.toLowerCase()
-  return CARA_MASAK.find(c => c.id === lower)
+const styles = new Map([
+  ['kukus', { emoji: '💨', bg: '#E0F2FE', fg: '#075985', border: '#BAE6FD', solid: '#0369A1' }],
+  ['bakar', { emoji: '🔥', bg: '#FFEDD5', fg: '#9A3412', border: '#FED7AA', solid: '#B45309' }],
+  ['goreng', { emoji: '🍳', bg: '#DCFCE7', fg: '#166534', border: '#BBF7D0', solid: '#15803D' }],
+  ['kuah keju', { emoji: '🧀', bg: '#FEF9C3', fg: '#854D0E', border: '#FDE68A', solid: '#A16207' }],
+])
+const customStyle = { emoji: '🍽️', bg: '#EDE9FE', fg: '#5B21B6', border: '#DDD6FE', solid: '#6D28D9' }
+
+export function styleMethod(method: CookingMethod) {
+  return { ...method, ...(styles.get(method.id) ?? customStyle) }
 }
 
-export function isCaraMasak(variant?: string | null): boolean {
-  return caraMasakOf(variant) !== undefined
+export function caraMasakOf(variant?: string | null, methods: readonly CookingMethod[] = DEFAULT_METHODS) {
+  const id = variant?.trim().toLowerCase()
+  const method = methods.find(m => m.id === id)
+  return method && styleMethod(method)
 }
 
-export function caraMasakName(variant?: string | null): string {
-  return caraMasakOf(variant)?.name ?? (variant ?? '')
+// Status aktif hanya membatasi pesanan baru. PO lama tetap dihitung per porsi.
+export function isCaraMasak(variant?: string | null, methods: readonly CookingMethod[] = DEFAULT_METHODS) {
+  return methods.some(method => method.id === variant?.trim().toLowerCase())
 }

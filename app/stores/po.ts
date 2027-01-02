@@ -31,6 +31,7 @@ export const usePoStore = defineStore('po', () => {
             variant: i.variant || undefined,
             qty: i.qty,
             unitPrice: i.unitPrice || 0,
+            unitHpp: i.unitHpp ?? undefined,
           })),
 
         })),

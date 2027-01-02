@@ -26,6 +26,22 @@ export const productVariantSchema = z.object({
   price: z.number().int().min(0),
 })
 
+// Nama dan kode tetap agar referensi PO lama tidak berubah.
+const methodRates = z.object({
+  price: z.number().int().positive().max(1_000_000_000),
+  hpp: z.number().int().nonnegative().max(1_000_000_000),
+}).strict()
+
+export const addMethodSchema = methodRates.extend({
+  name: z.string().trim().min(1).max(32).regex(/^[a-zA-Z0-9]+(?:[ -][a-zA-Z0-9]+)*$/),
+  short: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,4}$/),
+})
+
+export const updateMethodSchema = z.union([
+  methodRates.extend({ id: z.string().min(1).max(32) }),
+  z.object({ id: z.string().min(1).max(32), active: z.boolean() }).strict(),
+])
+
 // Product Composition (BOM)
 export const productCompositionSchema = z.object({
   product_id: z.string().min(1),

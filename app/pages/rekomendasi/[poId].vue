@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computeFullRecommendation } from '~/utils/optimizer'
-import { caraMasakOf, isCaraMasak } from '~/utils/caraMasak'
 import { usePackageStore } from '~/stores/packages'
 import { useInventoryStore } from '~/stores/inventory'
 import { usePoStore } from '~/stores/po'
@@ -40,7 +39,7 @@ onMounted(async () => {
   const agg = new Map<string, OrderLine>()
   for (const c of po.customers) {
     for (const item of c.items) {
-      const key = item.variant ? `${item.productId}::${item.variant.toLowerCase()}` : item.productId
+      const key = JSON.stringify([item.productId, item.variant?.toLowerCase(), item.unitPrice])
       const existing = agg.get(key)
       if (existing) {
         existing.qty += item.qty
@@ -60,6 +59,7 @@ onMounted(async () => {
     invStore.getAllEntries(),
     pkgStore.getAllSupplierPacks(),
     pkgStore.getAllMixes(),
+    pkgStore.cookingMethods,
   )
   loading.value = false
 })
@@ -78,7 +78,7 @@ function menuName(id: string) { return pkgStore.getMenuById(id)?.name || id }
 
 // ── Computed from aggregated items ──
 function isBK(item: OrderLine): boolean {
-  return isCaraMasak(item.variant)
+  return !!pkgStore.methodOf(item.variant)
 }
 
 function isBundle(item: OrderLine): boolean {
@@ -129,19 +129,12 @@ const totalButuh = computed(() => visibleNeeds.value.reduce((s, n) => s + n.gros
 const totalStock = computed(() => visibleNeeds.value.reduce((s, n) => s + Math.min(n.grossNeed, n.stockOnHand), 0))
 const totalKurang = computed(() => visibleNeeds.value.reduce((s, n) => s + n.netNeed, 0))
 
-function hargaPorsi(menuId: string, cm: string): number {
-  return pkgStore.getMenuCaraMasak(menuId, cm)?.hargaPorsi ?? caraMasakOf(cm)?.fallbackPrice ?? 16000
-}
-
 const revenueFrozen = computed(() =>
-  items.value.filter(i => !isBK(i) && isBundle(i)).reduce((s, l) => {
-    const product = pkgStore.getProductById(l.productId)
-    return s + l.qty * (product?.basePrice ?? 0)
-  }, 0)
+  items.value.filter(i => !isBK(i) && isBundle(i)).reduce((s, l) => s + l.qty * l.unitPrice, 0)
 )
 const revenueMatang = computed(() =>
   items.value.filter(i => isBK(i)).reduce((s, l) =>
-    s + l.qty * pkgStore.getProductPrice(l.productId, l.variant), 0)
+    s + l.qty * l.unitPrice, 0)
 )
 const totalRevenue = computed(() => revenueFrozen.value + revenueMatang.value)
 const totalHpp = computed(() => result.value?.grandTotalCost ?? 0)
@@ -207,7 +200,8 @@ const mixContents = computed(() => {
 const bkLines = computed(() =>
   items.value.filter(i => isBK(i)).map(i => ({
     menuId: i.productId,
-    caraMasak: caraMasakOf(i.variant)!,
+    caraMasak: pkgStore.methodOf(i.variant)!,
+    unitPrice: i.unitPrice,
     jumlahPorsi: i.qty,
   }))
 )
@@ -217,12 +211,12 @@ interface OrderDisplayItem { id: string; badge: string; label: string; qty: numb
 const unifiedOrderList = computed(() => {
   const out: OrderDisplayItem[] = []
   for (const fb of frozenBreakdown.value) {
-    out.push({ id: fb.id, badge: '❄️', label: fb.name, qty: fb.qty, price: fb.qty * fb.price, bg: 'white' })
+    out.push({ id: fb.id + '-' + fb.price, badge: '❄️', label: fb.name, qty: fb.qty, price: fb.qty * fb.price, bg: 'white' })
   }
   for (const line of bkLines.value) {
-    const price = line.jumlahPorsi * hargaPorsi(line.menuId, line.caraMasak.id)
+    const price = line.jumlahPorsi * line.unitPrice
     out.push({
-      id: line.menuId + '-' + line.caraMasak.id,
+      id: line.menuId + '-' + line.caraMasak.id + '-' + line.unitPrice,
       badge: line.caraMasak.emoji,
       label: menuName(line.menuId) + ' ' + line.caraMasak.name,
       qty: line.jumlahPorsi,
@@ -233,7 +227,7 @@ const unifiedOrderList = computed(() => {
   for (const addon of items.value.filter(i => pkgStore.getProductById(i.productId)?.type === 'addon' && i.qty > 0)) {
     const product = pkgStore.getProductById(addon.productId)
     out.push({
-      id: addon.productId,
+      id: addon.productId + '-' + addon.unitPrice,
       badge: e(addon.productId),
       label: product?.name ?? addon.productId,
       qty: addon.qty,
@@ -247,7 +241,7 @@ const unifiedOrderList = computed(() => {
 const frozenBreakdown = computed(() =>
   items.value.filter(i => !isBK(i) && isBundle(i)).map(l => {
     const product = pkgStore.getProductById(l.productId)
-    return { id: l.productId, name: product?.name || l.productId, qty: l.qty, price: product?.basePrice ?? 0 }
+    return { id: l.productId, name: product?.name || l.productId, qty: l.qty, price: l.unitPrice }
   })
 )
 

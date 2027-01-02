@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { toPng } from 'html-to-image'
-import { caraMasakOf } from '~/utils/caraMasak'
+import { usePackageStore } from '~/stores/packages'
 import type { CustomerOrder } from '~/types'
 import { MERCHANT_INFO } from '~/utils/invoice'
 
@@ -22,6 +22,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+const { methodOf } = usePackageStore()
 
 const invoiceEl = ref<HTMLDivElement | null>(null)
 const copying = ref(false)
@@ -35,13 +36,13 @@ const addonOf = (productId: string) => props.isAddon ? props.isAddon(productId) 
 
 const packagesWithQty = computed<PackageWithQty[]>(() => {
   return props.customer.items
-    .filter(i => !caraMasakOf(i.variant) && !addonOf(i.productId))
+    .filter(i => !methodOf(i.variant) && !addonOf(i.productId))
     .map(item => {
       const pkg = props.getPackageById(item.productId)
       return {
         id: item.productId,
         name: pkg?.name ?? item.productId,
-        price: pkg?.price ?? 0,
+        price: item.unitPrice ?? pkg?.price ?? 0,
         qty: item.qty,
         extraChiliOil: 0,
       }
@@ -50,10 +51,10 @@ const packagesWithQty = computed<PackageWithQty[]>(() => {
 })
 
 const matangLines = computed(() => {
-  const items = props.customer.items.filter(i => caraMasakOf(i.variant))
+  const items = props.customer.items.filter(i => methodOf(i.variant))
   return items.map(item => {
-    const cm = caraMasakOf(item.variant)!
-    const harga = item.unitPrice || props.getHargaPorsi?.(item.productId, cm.id) || cm.fallbackPrice
+    const cm = methodOf(item.variant)!
+    const harga = item.unitPrice || props.getHargaPorsi?.(item.productId, cm.id) || cm.price
     return {
       menuId: item.productId,
       caraMasak: cm,

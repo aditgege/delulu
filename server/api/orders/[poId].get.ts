@@ -23,6 +23,7 @@ export default defineEventHandler(async (event) => {
         variant: i.variant,
         qty: i.qty,
         unitPrice: i.unit_price,
+        unitHpp: i.unit_hpp ?? undefined,
       })),
     })
   }

@@ -4,6 +4,7 @@ definePageMeta({ title: 'Master Data' })
 const cards = [
   { icon: '🥟', title: 'Bahan Baku', desc: 'Kelola menu dimsum, kategori, dan unit', to: '/master-data/menus', color: 'from-blue-400 to-blue-600' },
   { icon: '📦', title: 'Produk', desc: 'Atur produk jual, varian harga, dan komposisi BOM', to: '/master-data/products', color: 'from-purple-400 to-purple-600' },
+  { icon: '🍳', title: 'Kelola Cara Masak', desc: 'Atur menu matang, harga jual, HPP, dan status aktif', to: '/master-data/cara-masak', color: 'from-green-400 to-green-600' },
   { icon: '🏭', title: 'Supplier', desc: 'Konfigurasi harga mix dan pack supplier', to: '/master-data/supplier', color: 'from-orange-400 to-orange-600' },
 ]
 </script>

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { usePoStore } from '~/stores/po'
 import { usePackageStore } from '~/stores/packages'
-import { CARA_MASAK, caraMasakOf, isCaraMasak } from '~/utils/caraMasak'
-import type { CaraMasakId, CustomerOrder, OrderLine } from '~/types'
+import type { CustomerOrder, OrderLine } from '~/types'
 
 const props = defineProps<{ poId: string }>()
 
 const poStore = usePoStore()
 const pkgStore = usePackageStore()
 
+const { methodOf } = pkgStore
 const po = computed(() => poStore.getOrderById(props.poId))
 const allProducts = computed(() => pkgStore.getAllPackages())
 const bundleProducts = computed(() => allProducts.value.filter(p => p.type === 'bundle'))
@@ -26,8 +26,10 @@ const discount = ref(0)
 const paid = ref(false)
 const shipped = ref(false)
 const saving = ref(false)
+const saveError = ref('')
 
 function resetForm() {
+  saveError.value = ''
   editingCustomerId.value = null
   name.value = ''
   items.value = {}
@@ -40,15 +42,18 @@ function resetForm() {
 }
 
 function loadCustomer(c: CustomerOrder) {
+  saveError.value = ''
   editingCustomerId.value = c.id
   name.value = c.name
   items.value = {}
   bkItems.value = {}
   addonQty.value = {}
   for (const item of (c.items || [])) {
-    const cm = caraMasakOf(item.variant)
+    const cm = methodOf(item.variant)
     if (cm) {
       bkItems.value[`${item.productId}::${cm.id}`] = item.qty
+    } else if (item.variant) {
+      continue
     } else if (isAddon(item.productId)) {
       addonQty.value[item.productId] = item.qty
     } else {
@@ -70,11 +75,12 @@ function decQty(pkgId: string) {
 }
 
 function getBk(key: string) { return bkItems.value[key] || 0 }
-function incBk(menuId: string, cm: CaraMasakId) {
+function incBk(menuId: string, cm: string) {
+  if (!methodOf(cm)?.active) return
   const key = `${menuId}::${cm}`
   bkItems.value[key] = (bkItems.value[key] || 0) + 1
 }
-function decBk(menuId: string, cm: CaraMasakId) {
+function decBk(menuId: string, cm: string) {
   const key = `${menuId}::${cm}`
   const cur = bkItems.value[key] || 0
   if (cur <= 1) delete bkItems.value[key]
@@ -82,7 +88,7 @@ function decBk(menuId: string, cm: CaraMasakId) {
 }
 
 function selectedMethods(menuId: string) {
-  return CARA_MASAK.filter(cm => getBk(`${menuId}::${cm.id}`) > 0)
+  return pkgStore.cookingMethods.filter(cm => getBk(`${menuId}::${cm.id}`) > 0)
 }
 
 function isAddon(productId: string) { return pkgStore.getProductById(productId)?.type === 'addon' }
@@ -97,22 +103,42 @@ function decAddon(id: string) {
 // ── Totals ──
 function fmtRp(n: number) { return 'Rp ' + (n || 0).toLocaleString('id-ID') }
 
+// Pertahankan harga dan HPP saat mengedit pesanan yang sudah tersimpan.
+const originalLines = computed(() =>
+  po.value?.customers.find(c => c.id === editingCustomerId.value)?.items ?? [],
+)
+
+function formLine(productId: string, qty: number, variant?: string): OrderLine {
+  const original = originalLines.value.find(line =>
+    line.productId === productId && line.variant?.toLowerCase() === variant,
+  )
+  return {
+    productId, variant, qty,
+    unitPrice: original?.unitPrice ?? pkgStore.getProductPrice(productId, variant),
+    unitHpp: original ? pkgStore.orderItemHpp(original) : pkgStore.getProductHpp(productId, variant),
+  }
+}
+
 const formItems = computed(() => {
   const lines: OrderLine[] = []
   for (const p of bundleProducts.value) {
     const qty = getQty(p.id)
-    if (qty > 0) lines.push({ productId: p.id, qty, unitPrice: p.basePrice })
+    if (qty > 0) lines.push(formLine(p.id, qty))
   }
   for (const [key, qty] of Object.entries(bkItems.value)) {
     const [productId, variant] = key.split('::')
     if (!productId || !variant || qty <= 0) continue
-    lines.push({ productId, variant, qty, unitPrice: pkgStore.getProductPrice(productId, variant) })
+    lines.push(formLine(productId, qty, variant))
   }
   for (const p of addonProducts.value) {
     const qty = getAddon(p.id)
-    if (qty > 0) lines.push({ productId: p.id, qty, unitPrice: p.basePrice })
+    if (qty > 0) lines.push(formLine(p.id, qty))
   }
-  return lines
+  // Simpan baris lama yang tidak memiliki kontrol pada form saat ini.
+  const other = originalLines.value.filter(line => line.variant
+    ? !methodOf(line.variant)
+    : !bundleProducts.value.some(p => p.id === line.productId) && !isAddon(line.productId))
+  return [...lines, ...other]
 })
 
 const totalForm = computed(() => {
@@ -122,13 +148,15 @@ const totalForm = computed(() => {
 
 // ── Save ──
 async function saveCustomer() {
-  if (!name.value.trim() || !po.value || saving.value) return
+  if (!name.value.trim() || !po.value || saving.value || !pkgStore.loaded) return
+  saveError.value = ''
   saving.value = true
   try {
     const customer = editingCustomerId.value
       ? po.value.customers.find(c => c.id === editingCustomerId.value)
       : await poStore.addCustomer(props.poId, name.value.trim())
     if (!customer) return
+    editingCustomerId.value = customer.id
 
     await poStore.setCustomerItems(props.poId, customer.id, formItems.value)
     if (shippingFee.value !== customer.shippingFee) await poStore.setShippingFee(props.poId, customer.id, shippingFee.value)
@@ -136,6 +164,10 @@ async function saveCustomer() {
     if (paid.value !== customer.paid) await poStore.togglePaid(props.poId, customer.id)
     if (shipped.value !== customer.shipped) await poStore.toggleShipped(props.poId, customer.id)
     resetForm()
+  } catch (err) {
+    saveError.value = (err as { statusCode?: number }).statusCode === 409
+      ? 'Pesanan tidak dapat diperbarui. Cek status cara masak dan item ganda, lalu muat ulang.'
+      : 'Gagal menyimpan pesanan. Periksa koneksi lalu coba lagi.'
   } finally { saving.value = false }
 }
 
@@ -167,7 +199,7 @@ function getMenuName(id: string) {
   return pkgStore.getMenuById(id)?.name
 }
 function getHargaPorsi(menuId: string, caraMasak: string) {
-  return pkgStore.getProductPrice(menuId, caraMasak as CaraMasakId)
+  return pkgStore.getProductPrice(menuId, caraMasak)
 }
 
 // ── Emoji ──
@@ -258,19 +290,22 @@ async function confirmDelete() {
         </div>
       </div>
 
-      <!-- Bakar / Kukus / Kuah Keju -->
-      <div class="mb-3">
+      <!-- Menu matang -->
+      <div v-if="pkgStore.activeMethods.length || Object.keys(bkItems).length" class="mb-3">
         <div class="text-xs font-bold mb-1 text-ink-700">🔥 Matang</div>
-        <div class="text-[11px] mb-2 text-ink-500">K = Kukus · B = Bakar · KJ = Kuah Keju</div>
+        <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] mb-2 text-ink-500">
+          <span v-for="cm in pkgStore.activeMethods" :key="cm.id">{{ cm.short }} = {{ cm.name }}</span>
+        </div>
         <div class="space-y-1">
           <div v-for="m in singleProducts" :key="m.id"
             class="rounded-xl px-2 py-1.5"
             :class="{ 'bg-orange-50': selectedMethods(m.id).length }"
           >
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-sm shrink-0">{{ e(m.id) }}</span>
-              <span class="flex-1 min-w-0 text-xs font-semibold text-ink-900">{{ m.name }}</span>
-              <button v-for="cm in CARA_MASAK" :key="cm.id" @click="incBk(m.id, cm.id)"
+              <span class="flex-1 min-w-24 text-xs font-semibold text-ink-900">{{ m.name }}</span>
+              <div class="ml-auto flex max-w-full flex-wrap justify-end gap-1">
+                <button v-for="cm in pkgStore.activeMethods" :key="cm.id" @click="incBk(m.id, cm.id)"
                 class="h-9 min-w-9 rounded-xl px-1.5 text-xs font-bold border active:scale-90 disabled:opacity-50"
                 :disabled="saving"
                 :style="getBk(`${m.id}::${cm.id}`) > 0
@@ -279,14 +314,15 @@ async function confirmDelete() {
                 :aria-label="`Tambah 1 porsi ${m.name} ${cm.name}`"
                 :title="`${cm.name} · ${fmtRp(pkgStore.getProductPrice(m.id, cm.id))}/porsi`"
               >+{{ cm.short }}</button>
+              </div>
             </div>
             <div v-for="cm in selectedMethods(m.id)" :key="cm.id"
               class="mt-1.5 flex items-center gap-1.5 rounded-xl bg-white p-1.5 pl-3"
             >
               <div class="flex-1 text-xs font-bold" :style="{ color: cm.fg }">
-                {{ cm.name }}
+                {{ cm.name }}{{ cm.active ? '' : ' · Nonaktif' }}
                 <div class="text-[11px] font-semibold text-ink-500">
-                  {{ fmtRp(getBk(`${m.id}::${cm.id}`) * pkgStore.getProductPrice(m.id, cm.id)) }}
+                  {{ fmtRp(getBk(`${m.id}::${cm.id}`) * formLine(m.id, 1, cm.id).unitPrice) }}
                 </div>
               </div>
               <button @click="decBk(m.id, cm.id)" :disabled="saving"
@@ -297,7 +333,7 @@ async function confirmDelete() {
               <span class="min-w-12 text-center text-xs font-bold tabular-nums text-ink-900">
                 {{ getBk(`${m.id}::${cm.id}`) }} porsi
               </span>
-              <button @click="incBk(m.id, cm.id)" :disabled="saving"
+              <button @click="incBk(m.id, cm.id)" :disabled="saving || !cm.active"
                 :aria-label="`Tambah ${m.name} ${cm.name}`"
                 class="size-9 rounded-xl text-lg font-bold text-white active:scale-90 disabled:opacity-50"
                 :style="{ background: cm.solid }"
@@ -410,6 +446,7 @@ async function confirmDelete() {
         >{{ shipped ? '📦 Dikirim' : '📬 Kirim' }}</button>
       </div>
 
+      <p v-if="saveError" role="alert" class="text-xs text-red-700">{{ saveError }}</p>
       <!-- Save / Cancel -->
       <div class="flex gap-2.5">
         <button v-if="editingCustomerId"
@@ -418,7 +455,7 @@ async function confirmDelete() {
           style="background: #f5f5f5; color: var(--color-ink-500);"
         >✕ Batal</button>
         <button @click="saveCustomer"
-          :disabled="!name.trim() || saving"
+          :disabled="!name.trim() || saving || !pkgStore.loaded"
           class="flex-1 rounded-2xl py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-40 transition-all"
           style="background: linear-gradient(135deg, var(--color-blue-400), var(--color-blue-600));"
         >{{ saving ? '⏳' : editingCustomerId ? '💾 Simpan' : '➕ Tambah' }}</button>
@@ -458,14 +495,14 @@ async function confirmDelete() {
           </div>
         </div>
         <div class="flex flex-wrap gap-1 mt-1">
-          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && !isAddon(i.productId) && !isCaraMasak(i.variant))" :key="item.productId"
+          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && !isAddon(i.productId) && !methodOf(i.variant))" :key="item.productId"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
             style="background: var(--color-blue-50); color: var(--color-blue-600);"
           >{{ e(item.productId) }}{{ item.qty }}</span>
-          <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && isCaraMasak(i.variant))" :key="item.productId + item.variant"
+          <span v-for="item in c.items.filter(i => i.qty > 0 && methodOf(i.variant))" :key="item.productId + item.variant"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-            :style="{ background: caraMasakOf(item.variant)?.bg, color: caraMasakOf(item.variant)?.fg }"
-          >{{ mn(item.productId) }} {{ caraMasakOf(item.variant)?.short }}×{{ item.qty }}</span>
+            :style="{ background: methodOf(item.variant)?.bg, color: methodOf(item.variant)?.fg }"
+          >{{ mn(item.productId) }} {{ methodOf(item.variant)?.short }}×{{ item.qty }}</span>
           <span v-for="item in (c.items || []).filter((i: any) => i.qty > 0 && isAddon(i.productId))" :key="item.productId"
             class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
             style="background: var(--color-orange-50); color: #B45309;"

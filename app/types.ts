@@ -29,6 +29,16 @@ export interface ProductVariant {
   name: string
   price: number
   hpp?: number
+  legacyHpp?: number
+}
+
+export interface CookingMethod {
+  id: string
+  name: string
+  short: string
+  price: number
+  hpp: number
+  active: boolean
 }
 
 export interface ProductComposition {
@@ -36,10 +46,6 @@ export interface ProductComposition {
   menuId: string
   qty: number
 }
-
-// ——— Cara Masak (keep CaraMasakId for variant identification) ———
-
-export type CaraMasakId = 'bakar' | 'kukus' | 'kuah keju'
 
 // ——— Supplier ———
 
@@ -71,7 +77,7 @@ export interface InventoryEntry {
 
 // ——— Orders ———
 
-/** 1 porsi matang (bakar/kukus/kuah keju) = 4 pcs menu yang sama */
+/** 1 porsi matang = 4 pcs menu yang sama */
 export const PORSI_PCS = 4
 
 export interface OrderLine {
@@ -79,6 +85,7 @@ export interface OrderLine {
   variant?: string
   qty: number
   unitPrice: number
+  unitHpp?: number
 }
 
 export interface CustomerOrder {

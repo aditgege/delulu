@@ -1,30 +1,22 @@
+import { DEFAULT_METHODS } from '../../app/utils/caraMasak'
+
 const FROZEN_PRICE = 35000
 const KUKUS_PRICE = 16000
-const BAKAR_PRICE = 18000
 const CHILI_OIL_PRICE = 2000
 const MIX_PRICE = 64000
 const HPP_FROZEN = 26000
 const HPP_KUKUS = 11000
-const HPP_BAKAR = 12000
-const KUAH_KEJU_PRICE = 18000
-const HPP_KUAH_KEJU = 14000
 const HPP_CHILI = 2000
 
 export default defineEventHandler(async (event) => {
+  if ('force' in getQuery(event)) {
+    throw createError({ statusCode: 400, statusMessage: 'Reset dinonaktifkan' })
+  }
   const sql = useDb()
-  const query = getQuery(event)
-  const force = query.force === 'true'
-
-  // ── DROP ──
-  if (force) {
-    const tables = [
-      'order_items', 'order_customers', 'purchase_orders',
-      'mix_contents', 'supplier_mixes', 'supplier_packs',
-      'product_compositions', 'product_variants', 'products',
-      'inventory', 'menus', 'menu_cara_masak', 'cara_masak',
-      'package_bom', 'packages', 'order_bakar_kukus_items',
-    ]
-    for (const t of tables) await sql.query(`DROP TABLE IF EXISTS ${t} CASCADE`, []).catch(() => {})
+  const [state] = await sql`SELECT to_regclass('public.cooking_methods') IS NOT NULL AS ready`
+  if (state?.ready) {
+    await addMissingVariants(sql)
+    return { status: 'ok' }
   }
 
   // ── CREATE ──
@@ -40,18 +32,25 @@ export default defineEventHandler(async (event) => {
   await sql`CREATE TABLE IF NOT EXISTS mix_contents (mix_id TEXT NOT NULL REFERENCES supplier_mixes(id) ON DELETE CASCADE, menu_id TEXT NOT NULL REFERENCES menus(id), qty INTEGER NOT NULL DEFAULT 6, PRIMARY KEY (mix_id, menu_id))`
   await sql`CREATE TABLE IF NOT EXISTS order_items (id SERIAL PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES order_customers(id) ON DELETE CASCADE, product_id TEXT NOT NULL REFERENCES products(id), variant TEXT, qty INTEGER NOT NULL DEFAULT 1, unit_price INTEGER NOT NULL DEFAULT 0)`
 
-  // ── BACKFILL: variants added after the initial seed ──
-  // Runs before the seeded-guard so existing databases pick up new variants.
-  const singles = await sql`SELECT id FROM products WHERE type = 'single'`
-  for (const { id } of singles) {
-    await sql`INSERT INTO product_variants (id, product_id, name, price, hpp)
-      VALUES (${id + '-kuah-keju'}, ${id}, 'Kuah Keju', ${KUAH_KEJU_PRICE}, ${HPP_KUAH_KEJU})
-      ON CONFLICT (id) DO NOTHING`
-  }
-
-  // ── CHECK ALREADY SEEDED ──
-  const [{ count }] = await sql`SELECT COUNT(*)::int as count FROM menus`
-  if (count > 0 && !force) return { status: 'ok', message: `Already seeded (${count} menus)` }
+  // Migrasi aditif satu transaksi. Tidak mengganti harga, status, atau pesanan lama.
+  await sql.transaction([
+    sql`CREATE TABLE IF NOT EXISTS cooking_methods (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, short TEXT NOT NULL UNIQUE,
+      price INTEGER NOT NULL CHECK (price > 0), hpp INTEGER NOT NULL CHECK (hpp >= 0),
+      active BOOLEAN NOT NULL DEFAULT true
+    )`,
+    sql`ALTER TABLE order_items ADD COLUMN IF NOT EXISTS unit_hpp INTEGER`,
+    sql`ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS legacy_hpp INTEGER`,
+    sql`INSERT INTO cooking_methods (id, name, short, price, hpp, active)
+        SELECT id, name, short, price, hpp, active
+        FROM jsonb_to_recordset(${JSON.stringify(DEFAULT_METHODS)}::jsonb)
+          AS m(id text, name text, short text, price int, hpp int, active boolean)
+        ON CONFLICT DO NOTHING`,
+    addMissingVariants(sql),
+  ])
+  const [existing] = await sql`SELECT EXISTS (SELECT FROM menus)
+    OR EXISTS (SELECT FROM products) OR EXISTS (SELECT FROM purchase_orders) AS populated`
+  if (existing?.populated) return { status: 'ok' }
 
   // ── SEED: menus ──
   const menuData = [
@@ -90,21 +89,7 @@ export default defineEventHandler(async (event) => {
     await sql`INSERT INTO products (id, name, unit, type, base_price, hpp) VALUES (${id}, ${name}, ${unit}, ${type}, ${price}, ${hpp}) ON CONFLICT (id) DO NOTHING`
   }
 
-  // ── SEED: variants ──
-  const variantData: Array<[string, string, number, number]> = [
-    ['siomay-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-ayam', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['siomay-kepiting', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-kepiting', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-kepiting', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['siomay-mozzarella', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-mozzarella', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-mozzarella', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['siomay-nori', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-nori', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-nori', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['siomay-seafood', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-seafood', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-seafood', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['siomay-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['siomay-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['siomay-udang', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['hisitkau', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['hisitkau', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['hisitkau', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['lumpia-kulit-tahu-ayam', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-ayam', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['lumpia-kulit-tahu-ayam', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-    ['lumpia-kulit-tahu-udang', 'Bakar', BAKAR_PRICE, HPP_BAKAR], ['lumpia-kulit-tahu-udang', 'Kukus', KUKUS_PRICE, HPP_KUKUS], ['lumpia-kulit-tahu-udang', 'Kuah Keju', KUAH_KEJU_PRICE, HPP_KUAH_KEJU],
-  ]
-  for (const [pid, name, price, hpp] of variantData) {
-    await sql`INSERT INTO product_variants (id, product_id, name, price, hpp) VALUES (${pid + '-' + name.toLowerCase().replace(/\s+/g, '-')}, ${pid}, ${name}, ${price}, ${hpp}) ON CONFLICT (id) DO NOTHING`
-  }
+  await addMissingVariants(sql)
 
   // ── SEED: compositions ──
   await sql`INSERT INTO product_compositions (product_id,menu_id,qty) VALUES ('paket-halu','siomay-ayam',2),('paket-halu','lumpia-kulit-tahu-udang',2),('paket-halu','siomay-nori',2),('paket-halu','siomay-kepiting',2),('paket-halu','hisitkau',2) ON CONFLICT DO NOTHING`
@@ -139,7 +124,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // ── SEED: inventory ──
-  await sql`INSERT INTO inventory (menu_id, qty_on_hand) VALUES ('hisitkau',8),('lumpia-kulit-tahu-ayam',20),('lumpia-kulit-tahu-udang',0),('siomay-ayam',6),('siomay-kepiting',10),('siomay-mozzarella',6),('siomay-nori',18),('siomay-seafood',6),('siomay-udang',8) ON CONFLICT (menu_id) DO UPDATE SET qty_on_hand = EXCLUDED.qty_on_hand`
+  await sql`INSERT INTO inventory (menu_id, qty_on_hand) VALUES ('hisitkau',8),('lumpia-kulit-tahu-ayam',20),('lumpia-kulit-tahu-udang',0),('siomay-ayam',6),('siomay-kepiting',10),('siomay-mozzarella',6),('siomay-nori',18),('siomay-seafood',6),('siomay-udang',8) ON CONFLICT (menu_id) DO NOTHING`
 
   // ── SEED: PO 1 (19 Juli 2026 - CLOSED) ──
   const t1 = new Date('2026-07-19T10:00:00+07:00').getTime()
@@ -193,3 +178,14 @@ export default defineEventHandler(async (event) => {
 
   return { status: 'ok', message: 'Migration and seed complete' }
 })
+
+// Termasuk produk satuan yang ditambahkan sesudah migrasi pertama.
+function addMissingVariants(sql: ReturnType<typeof useDb>) {
+  return sql`INSERT INTO product_variants (id, product_id, name, price, hpp)
+    SELECT 'method:' || p.id || ':' || m.id, p.id, m.name, m.price, m.hpp
+    FROM products p CROSS JOIN cooking_methods m
+    WHERE p.type = 'single' AND NOT EXISTS (
+      SELECT FROM product_variants v WHERE v.product_id = p.id AND lower(v.name) = m.id
+    )
+    ON CONFLICT (id) DO NOTHING`
+}
